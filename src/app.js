@@ -30,16 +30,19 @@ const CommandState = {
 };
 
 const CAR_COLORS = [
-  { name: 'Rouge', css: '#e53935' },
-  { name: 'Vert', css: '#43a047' },
-  { name: 'Bleu', css: '#1e88e5' },
-  { name: 'Jaune', css: '#fdd835' },
-  { name: 'Orange', css: '#fb8c00' },
-  { name: 'Blanc', css: '#f5f5f5' },
+  { name: 'rouge', css: '#e53935' },
+  { name: 'verte', css: '#43a047' },
+  { name: 'bleue', css: '#1e88e5' },
+  { name: 'jaune', css: '#fbc02d' },
+  { name: 'orange', css: '#fb8c00' },
+  { name: 'blanche', css: '#f2f2f2' },
 ];
 
+// Curve canvas: inner padding (canvas pixels) and colors.
+const GRAPH = { pad: 24, grid: '#22272d', reference: '#3a414a', label: '#6b737d', cap: 'rgba(255, 255, 255, .04)' };
+
 const PRESETS = {
-  linear: { label: 'Linéaire (usine)', deadzone: 0, start: 0, max: 100, curve: 1 },
+  linear: { label: "Linéaire (d'usine)", deadzone: 0, start: 0, max: 100, curve: 1 },
   soft: { label: 'Doux', deadzone: 2, start: 5, max: 85, curve: 1.4 },
   verySoft: { label: 'Très doux', deadzone: 3, start: 5, max: 70, curve: 1.8 },
   punchy: { label: 'Nerveux', deadzone: 0, start: 10, max: 100, curve: 0.7 },
@@ -409,15 +412,13 @@ class CarCard {
     const color = CAR_COLORS[carId - 1];
     this.color = color.css;
     root.style.setProperty('--car', color.css);
-    root.querySelector('.name').textContent = `${carId} · ${color.name}`;
+    root.querySelector('.name').textContent = `Voiture ${carId} · ${color.name}`;
 
     this.el = {
       root,
       version: root.querySelector('.version'),
-      trigger: root.querySelector('.trigger'),
-      bar: root.querySelector('.bar div'),
-      brake: root.querySelector('.tag.brake'),
-      lane: root.querySelector('.tag.lane'),
+      bar: root.querySelector('.live i'),
+      flags: root.querySelector('.flags'),
       canvas: root.querySelector('canvas'),
       preset: root.querySelector('.preset'),
       send: root.querySelector('.send'),
@@ -442,11 +443,12 @@ class CarCard {
 
   setLive(live) {
     this.live = live;
-    this.el.trigger.textContent = `gâchette ${String(live.trigger).padStart(2, '0')}/${TRIGGER_MAX}`;
+    const present = live.controllerVersion > 0;
     this.el.bar.style.width = `${(live.trigger / TRIGGER_MAX) * 100}%`;
-    this.el.brake.classList.toggle('on', live.brake);
-    this.el.lane.classList.toggle('on', live.lane);
-    this.el.version.textContent = live.controllerVersion ? `manette v${live.controllerVersion}` : 'pas de manette';
+    this.el.flags.textContent = present
+      ? `gâchette ${live.trigger}/${TRIGGER_MAX}${live.brake ? ' · FREIN' : ''}${live.lane ? ' · VOIE' : ''}`
+      : 'manette absente';
+    this.el.version.textContent = present ? `manette v${live.controllerVersion}` : '—';
     this.draw();
   }
 
@@ -493,20 +495,37 @@ class CarCard {
     const { canvas } = this.el;
     const ctx = canvas.getContext('2d');
     const { width: w, height: h } = canvas;
-    const pad = 12;
-    const x = (i) => pad + (i / (PROFILE_LENGTH - 1)) * (w - 2 * pad);
-    const y = (v) => h - pad - (v / 255) * (h - 2 * pad);
+    const { pad } = GRAPH;
+    const x = (i) => pad + ((w - 2 * pad) * i) / (PROFILE_LENGTH - 1);
+    const y = (v) => h - pad - ((h - 2 * pad) * v) / 255;
+    const line = (x1, y1, x2, y2) => {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    };
 
     ctx.clearRect(0, 0, w, h);
 
-    ctx.strokeStyle = '#2e3542';
+    ctx.strokeStyle = GRAPH.grid;
     ctx.lineWidth = 1;
     for (let k = 0; k <= 4; k++) {
-      ctx.beginPath();
-      ctx.moveTo(pad, y((255 * k) / 4));
-      ctx.lineTo(w - pad, y((255 * k) / 4));
-      ctx.stroke();
+      const gx = pad + ((w - 2 * pad) * k) / 4;
+      const gy = pad + ((h - 2 * pad) * k) / 4;
+      line(pad, gy, w - pad, gy);
+      line(gx, pad, gx, h - pad);
     }
+
+    // Factory linear profile, for reference.
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = GRAPH.reference;
+    line(x(0), y(3), x(PROFILE_LENGTH - 1), y(255));
+    ctx.setLineDash([]);
+
+    // The powerbase caps the curve with the power setting: shade what is cut off.
+    const cap = y((this.settings.power / 100) * 255);
+    ctx.fillStyle = GRAPH.cap;
+    ctx.fillRect(pad, pad, w - 2 * pad, cap - pad);
 
     ctx.strokeStyle = this.color;
     ctx.lineWidth = 3;
@@ -514,27 +533,24 @@ class CarCard {
     this.settings.values.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
     ctx.stroke();
 
-    // The powerbase caps the curve with the power setting.
-    if (this.settings.power < 100) {
-      const cap = y((this.settings.power / 100) * 255);
-      ctx.strokeStyle = '#ff5c5c';
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(pad, cap);
-      ctx.lineTo(w - pad, cap);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    if (this.live) {
+    if (this.live?.controllerVersion) {
       const i = this.live.trigger;
       ctx.fillStyle = '#fff';
       ctx.beginPath();
       ctx.arc(x(i), y(this.settings.values[i]), 7, 0, 2 * Math.PI);
       ctx.fill();
     }
+
+    ctx.fillStyle = GRAPH.label;
+    ctx.font = '20px system-ui';
+    ctx.fillText('gâchette →', w - pad - 110, h - 4);
+    ctx.save();
+    ctx.translate(16, pad + 70);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText('sortie', 0, 0);
+    ctx.restore();
   }
+
 
   #bindPresetSelect() {
     this.el.preset.addEventListener('change', () => {
@@ -572,10 +588,14 @@ class CarCard {
     const { canvas } = this.el;
     let last = null;
 
+    // Pointer position to (notch, value), in canvas pixels so the padding matches draw().
     const pointAt = (event) => {
       const rect = canvas.getBoundingClientRect();
-      const i = Math.round(((event.clientX - rect.left) / rect.width) * (PROFILE_LENGTH - 1));
-      const v = Math.round((1 - (event.clientY - rect.top) / rect.height) * 255);
+      const { pad } = GRAPH;
+      const cx = ((event.clientX - rect.left) * canvas.width) / rect.width;
+      const cy = ((event.clientY - rect.top) * canvas.height) / rect.height;
+      const i = Math.round(((cx - pad) / (canvas.width - 2 * pad)) * (PROFILE_LENGTH - 1));
+      const v = Math.round(((canvas.height - pad - cy) / (canvas.height - 2 * pad)) * 255);
       return { i: clamp(i, 0, PROFILE_LENGTH - 1), v: clamp(v, 0, 255) };
     };
 
@@ -619,7 +639,9 @@ function main() {
 
   const ui = {
     status: document.getElementById('status'),
+    statusDot: document.getElementById('status-dot'),
     connect: document.getElementById('btn-connect'),
+    disconnect: document.getElementById('btn-disconnect'),
     powerOn: document.getElementById('btn-power-on'),
     powerOff: document.getElementById('btn-power-off'),
     sendAll: document.getElementById('btn-send-all'),
@@ -713,8 +735,9 @@ function main() {
 
   const setConnected = (connected, label) => {
     ui.status.textContent = label;
-    ui.status.classList.toggle('on', connected);
-    ui.connect.textContent = connected ? 'Déconnecter' : 'Connecter';
+    ui.statusDot.classList.toggle('on', connected);
+    ui.connect.disabled = connected || !navigator.bluetooth;
+    ui.disconnect.disabled = !connected;
     for (const button of [ui.powerOn, ui.powerOff, ui.sendAll]) button.disabled = !connected;
     for (const card of cards) card.setConnected(connected);
   };
@@ -748,11 +771,8 @@ function main() {
     log('Powerbase déconnectée', 'error');
   });
 
+  ui.disconnect.addEventListener('click', () => powerbase.disconnect());
   ui.connect.addEventListener('click', async () => {
-    if (powerbase.connected) {
-      powerbase.disconnect();
-      return;
-    }
     try {
       ui.status.textContent = 'Connexion…';
       const { name, powered } = await powerbase.connect();
