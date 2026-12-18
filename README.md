@@ -12,8 +12,8 @@ Les réglages sont gardés dans le navigateur. Le protocole est décrit dans [do
 ## Structure
 
 ```
-index.html          la page (HTML + CSS)
-app.js              toute la logique (protocole, Bluetooth, interface)
+src/index.html      la page (HTML + CSS)
+src/app.js          toute la logique (protocole, Bluetooth, interface)
 doc/protocol.md     le protocole BLE de la powerbase
 Dockerfile          image nginx qui sert la page
 .github/workflows/  build de l'image et publication sur GHCR
@@ -26,7 +26,7 @@ Pas de dépendance, pas de build.
 Le Web Bluetooth ne marche qu'en **https** ou sur **localhost**, avec Chrome ou Edge (ordi ou Android). Sur iPhone, il faut le navigateur Bluefy.
 
 ```bash
-npx http-server -p 8000
+npx http-server src -p 8000
 ```
 
 Puis ouvrir http://localhost:8000.
