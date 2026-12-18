@@ -65,7 +65,7 @@
     .live .bar div { height: 100%; width: 0; background: var(--car); transition: width 60ms linear; }
     .live .tag { padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); }
     .live .tag.on { background: var(--warn); color: #000; border-color: var(--warn); }
-    canvas { display: block; width: 100%; aspect-ratio: 2 / 1; background: var(--panel-2); border-radius: 6px; touch-action: none; cursor: crosshair; }
+    canvas { display: block; margin-top: 8px; width: 100%; aspect-ratio: 2 / 1; background: var(--panel-2); border-radius: 6px; touch-action: none; cursor: crosshair; }
     .row { display: grid; grid-template-columns: 90px 1fr 52px; align-items: center; gap: 8px; margin-top: 6px; }
     .row label { color: var(--muted); }
     .row output { text-align: right; font-variant-numeric: tabular-nums; }
@@ -118,9 +118,9 @@
         <span class="tag brake">frein</span>
         <span class="tag lane">voie</span>
       </div>
-      <canvas width="600" height="300"></canvas>
       <div class="row"><label>Puissance</label><input type="range" data-key="power" min="0" max="100" step="1"><output></output></div>
       <div class="row"><label>Frein</label><input type="range" data-key="brake" min="0" max="255" step="1"><output></output></div>
+      <canvas width="600" height="300"></canvas>
       <div class="row"><label>Zone morte</label><input type="range" data-key="deadzone" min="0" max="20" step="1"><output></output></div>
       <div class="row"><label>Départ</label><input type="range" data-key="start" min="0" max="60" step="1"><output></output></div>
       <div class="row"><label>Max</label><input type="range" data-key="max" min="10" max="100" step="1"><output></output></div>
