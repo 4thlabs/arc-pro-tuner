@@ -6,6 +6,8 @@ Petite app web pour régler la powerbase **Scalextric ARC Pro** en Bluetooth, di
 - puissance max et force du frein par voiture ;
 - courant de la piste ON / OFF ;
 - gâchette, frein et changement de voie en direct.
+- profils perso : enregistre un profil sous un nom pour le réutiliser sur n'importe quelle voiture ;
+- export / import en JSON de tes profils et des réglages des 6 voitures, pour les sauvegarder ou les passer d'un appareil à l'autre.
 
 Les réglages sont gardés dans le navigateur. Le protocole est décrit dans [doc/protocol.md](doc/protocol.md).
 

@@ -51,6 +51,10 @@ const DEFAULT_CAR = { power: 100, brake: 0, preset: 'linear', ...PRESETS.linear 
 delete DEFAULT_CAR.label;
 
 const STORAGE_KEY = 'arc-tuner/settings/v1';
+const PRESETS_KEY = 'arc-tuner/presets/v1';
+const USER_PRESET_PREFIX = 'user:';
+const EXPORT_FORMAT = 'arc-tuner';
+const EXPORT_VERSION = 1;
 
 // ---------------------------------------------------------------------------
 // Protocol: pure encoders / decoders
@@ -138,11 +142,41 @@ function buildProfile({ deadzone, start, max, curve }) {
 // Settings persisted in localStorage
 // ---------------------------------------------------------------------------
 
-function sanitizeCar(raw) {
-  const car = { ...DEFAULT_CAR, ...raw };
-  const isProfile = Array.isArray(car.values) && car.values.length === PROFILE_LENGTH;
-  car.values = isProfile ? car.values.map((v) => clamp(Math.round(v) || 0, 0, 255)) : buildProfile(car);
-  return car;
+const toNumber = (value, fallback, min, max) =>
+  Number.isFinite(Number(value)) ? clamp(Number(value), min, max) : fallback;
+
+/** Validates a profile coming from storage or an imported file. */
+function sanitizeProfile(raw = {}) {
+  const base = PRESETS.linear;
+  const profile = {
+    deadzone: Math.round(toNumber(raw.deadzone, base.deadzone, 0, 20)),
+    start: Math.round(toNumber(raw.start, base.start, 0, 60)),
+    max: Math.round(toNumber(raw.max, base.max, 10, 100)),
+    curve: toNumber(raw.curve, base.curve, 0.3, 3),
+  };
+  const hasValues = Array.isArray(raw.values) && raw.values.length === PROFILE_LENGTH;
+  profile.values = hasValues ? raw.values.map((v) => Math.round(toNumber(v, 0, 0, 255))) : buildProfile(profile);
+  return profile;
+}
+
+function sanitizeCar(raw = {}) {
+  return {
+    ...sanitizeProfile(raw),
+    power: Math.round(toNumber(raw.power, DEFAULT_CAR.power, 0, 100)),
+    brake: Math.round(toNumber(raw.brake, DEFAULT_CAR.brake, 0, 255)),
+    preset: typeof raw.preset === 'string' ? raw.preset : DEFAULT_CAR.preset,
+  };
+}
+
+function sanitizePresets(raw) {
+  const presets = {};
+  if (raw && typeof raw === 'object') {
+    for (const [name, profile] of Object.entries(raw)) {
+      const cleanName = String(name).trim().slice(0, 40);
+      if (cleanName) presets[cleanName] = sanitizeProfile(profile);
+    }
+  }
+  return presets;
 }
 
 function loadSettings() {
@@ -159,6 +193,47 @@ function loadSettings() {
 
 function saveSettings(cars) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify({ cars }));
+}
+
+function loadUserPresets() {
+  try {
+    return sanitizePresets(JSON.parse(localStorage.getItem(PRESETS_KEY)));
+  } catch {
+    return {};
+  }
+}
+
+function saveUserPresets(presets) {
+  localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+}
+
+// ---------------------------------------------------------------------------
+// Export / import as a JSON file
+// ---------------------------------------------------------------------------
+
+function exportToFile(cars, presets) {
+  const data = {
+    format: EXPORT_FORMAT,
+    version: EXPORT_VERSION,
+    exportedAt: new Date().toISOString(),
+    presets,
+    cars,
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const link = Object.assign(document.createElement('a'), {
+    href: url,
+    download: `arc-tuner-${new Date().toISOString().slice(0, 10)}.json`,
+  });
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Reads an export file. Returns validated presets, and the 6 cars if present. */
+async function importFromFile(file) {
+  const data = JSON.parse(await file.text());
+  if (data?.format !== EXPORT_FORMAT) throw new Error("ce n'est pas un export ARC Pro Tuner");
+  const cars = Array.isArray(data.cars) && data.cars.length === CAR_COUNT ? data.cars.map(sanitizeCar) : null;
+  return { presets: sanitizePresets(data.presets), cars };
 }
 
 // ---------------------------------------------------------------------------
@@ -313,14 +388,26 @@ const SLIDER_FORMAT = {
 const PROFILE_KEYS = ['deadzone', 'start', 'max', 'curve'];
 
 class CarCard {
-  constructor({ carId, settings, onCommandChange, onProfileChange, onSend, onCopy }) {
+  constructor({
+    carId,
+    settings,
+    getUserPresets,
+    onCommandChange,
+    onProfileChange,
+    onSend,
+    onCopy,
+    onSavePreset,
+    onDeletePreset,
+  }) {
     this.carId = carId;
     this.settings = settings;
     this.live = null;
+    this.getUserPresets = getUserPresets;
     this.callbacks = { onCommandChange, onProfileChange };
 
     const root = document.getElementById('car-template').content.firstElementChild.cloneNode(true);
     const color = CAR_COLORS[carId - 1];
+    this.color = color.css;
     root.style.setProperty('--car', color.css);
     root.querySelector('.name').textContent = `${carId} · ${color.name}`;
 
@@ -334,14 +421,17 @@ class CarCard {
       canvas: root.querySelector('canvas'),
       preset: root.querySelector('.preset'),
       send: root.querySelector('.send'),
+      deletePreset: root.querySelector('.delete-preset'),
       sliders: [...root.querySelectorAll('input[type="range"]')],
     };
 
-    this.#buildPresetSelect();
+    this.#bindPresetSelect();
     this.#bindSliders();
     this.#bindDrawing();
     this.el.send.addEventListener('click', () => onSend(this));
     root.querySelector('.copy').addEventListener('click', () => onCopy(this));
+    root.querySelector('.save-preset').addEventListener('click', () => onSavePreset(this));
+    this.el.deletePreset.addEventListener('click', () => onDeletePreset(this.settings.preset.slice(USER_PRESET_PREFIX.length)));
 
     this.refresh();
   }
@@ -373,8 +463,30 @@ class CarCard {
       slider.value = this.settings[key];
       slider.nextElementSibling.textContent = SLIDER_FORMAT[key](this.settings[key]);
     }
-    this.el.preset.value = this.settings.preset;
+    this.updatePresetOptions();
+  }
+
+  /** Rebuilds the preset list: built-in presets, then the user's saved profiles. */
+  updatePresetOptions() {
+    const select = this.el.preset;
+    const builtIn = Object.entries(PRESETS).map(([key, preset]) => new Option(preset.label, key));
+    const saved = document.createElement('optgroup');
+    saved.label = 'Mes profils';
+    saved.append(...Object.keys(this.getUserPresets()).sort().map((name) => new Option(name, USER_PRESET_PREFIX + name)));
+    select.replaceChildren(...builtIn, ...(saved.children.length ? [saved] : []), new Option('Personnalisé', CUSTOM_PRESET));
+
+    if (![...select.options].some((option) => option.value === this.settings.preset)) {
+      this.settings.preset = CUSTOM_PRESET;
+    }
+    select.value = this.settings.preset;
+    this.el.deletePreset.hidden = !this.settings.preset.startsWith(USER_PRESET_PREFIX);
     this.draw();
+  }
+
+  #markCustom() {
+    this.settings.preset = CUSTOM_PRESET;
+    this.el.preset.value = CUSTOM_PRESET;
+    this.el.deletePreset.hidden = true;
   }
 
   draw() {
@@ -384,7 +496,6 @@ class CarCard {
     const pad = 12;
     const x = (i) => pad + (i / (PROFILE_LENGTH - 1)) * (w - 2 * pad);
     const y = (v) => h - pad - (v / 255) * (h - 2 * pad);
-    const color = getComputedStyle(this.el.root).getPropertyValue('--car');
 
     ctx.clearRect(0, 0, w, h);
 
@@ -397,7 +508,7 @@ class CarCard {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = color;
+    ctx.strokeStyle = this.color;
     ctx.lineWidth = 3;
     ctx.beginPath();
     this.settings.values.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
@@ -425,14 +536,15 @@ class CarCard {
     }
   }
 
-  #buildPresetSelect() {
-    const options = Object.entries(PRESETS).map(([key, preset]) => new Option(preset.label, key));
-    options.push(new Option('Personnalisé', CUSTOM_PRESET));
-    this.el.preset.append(...options);
+  #bindPresetSelect() {
     this.el.preset.addEventListener('change', () => {
-      const preset = PRESETS[this.el.preset.value];
-      if (!preset) return;
-      this.applyProfile({ ...preset, preset: this.el.preset.value, values: buildProfile(preset) });
+      const key = this.el.preset.value;
+      if (key.startsWith(USER_PRESET_PREFIX)) {
+        const saved = this.getUserPresets()[key.slice(USER_PRESET_PREFIX.length)];
+        if (saved) this.applyProfile({ ...saved, preset: key });
+      } else if (PRESETS[key]) {
+        this.applyProfile({ ...PRESETS[key], preset: key, values: buildProfile(PRESETS[key]) });
+      }
     });
   }
 
@@ -445,8 +557,7 @@ class CarCard {
 
         if (PROFILE_KEYS.includes(key)) {
           this.settings.values = buildProfile(this.settings);
-          this.settings.preset = CUSTOM_PRESET;
-          this.el.preset.value = CUSTOM_PRESET;
+          this.#markCustom();
           this.callbacks.onProfileChange(this);
         } else {
           this.callbacks.onCommandChange(this);
@@ -490,8 +601,7 @@ class CarCard {
     });
     canvas.addEventListener('pointerup', () => {
       last = null;
-      this.settings.preset = CUSTOM_PRESET;
-      this.el.preset.value = CUSTOM_PRESET;
+      this.#markCustom();
       this.callbacks.onProfileChange(this);
     });
   }
@@ -503,6 +613,7 @@ class CarCard {
 
 function main() {
   const settings = loadSettings();
+  let userPresets = loadUserPresets();
   const powerbase = new Powerbase();
   let trackPowered = false;
 
@@ -512,6 +623,54 @@ function main() {
     powerOn: document.getElementById('btn-power-on'),
     powerOff: document.getElementById('btn-power-off'),
     sendAll: document.getElementById('btn-send-all'),
+    exportFile: document.getElementById('btn-export'),
+    importFile: document.getElementById('btn-import'),
+    importInput: document.getElementById('import-file'),
+  };
+
+  const refreshPresetLists = () => {
+    for (const card of cards) card.updatePresetOptions();
+    saveSettings(settings);
+  };
+
+  const savePreset = (card) => {
+    const current = card.settings.preset.startsWith(USER_PRESET_PREFIX)
+      ? card.settings.preset.slice(USER_PRESET_PREFIX.length)
+      : '';
+    const name = window.prompt('Nom du profil', current)?.trim().slice(0, 40);
+    if (!name) return;
+    if (name in userPresets && name !== current && !window.confirm(`Remplacer le profil « ${name} » ?`)) return;
+
+    userPresets = { ...userPresets, [name]: sanitizeProfile(card.settings) };
+    saveUserPresets(userPresets);
+    card.settings.preset = USER_PRESET_PREFIX + name;
+    refreshPresetLists();
+    log(`Profil « ${name} » enregistré`, 'ok');
+  };
+
+  const deletePreset = (name) => {
+    if (!window.confirm(`Supprimer le profil « ${name} » ?`)) return;
+    const { [name]: _removed, ...rest } = userPresets;
+    userPresets = rest;
+    saveUserPresets(userPresets);
+    refreshPresetLists(); // Cards that used it switch to « Personnalisé » and keep their curve.
+    log(`Profil « ${name} » supprimé`);
+  };
+
+  const importSettings = async (file) => {
+    try {
+      const imported = await importFromFile(file);
+      userPresets = { ...userPresets, ...imported.presets };
+      saveUserPresets(userPresets);
+      if (imported.cars) imported.cars.forEach((car, i) => Object.assign(settings[i], car));
+      for (const card of cards) card.refresh();
+      saveSettings(settings);
+      const count = Object.keys(imported.presets).length;
+      log(`Import : ${count} profil(s)${imported.cars ? ' et réglages des 6 voitures' : ''}`, 'ok');
+      if (imported.cars) sendCommand().catch((error) => log(`Commande : ${error.message}`, 'error'));
+    } catch (error) {
+      log(`Import impossible : ${error.message}`, 'error');
+    }
   };
 
   const commandPacket = () =>
@@ -533,6 +692,9 @@ function main() {
       new CarCard({
         carId: i + 1,
         settings: carSettings,
+        getUserPresets: () => userPresets,
+        onSavePreset: savePreset,
+        onDeletePreset: deletePreset,
         onCommandChange: () => {
           saveSettings(settings);
           sendCommand().catch((error) => log(`Commande : ${error.message}`, 'error'));
@@ -603,6 +765,13 @@ function main() {
 
   ui.powerOn.addEventListener('click', () => setTrackPower(true));
   ui.powerOff.addEventListener('click', () => setTrackPower(false));
+  ui.exportFile.addEventListener('click', () => exportToFile(settings, userPresets));
+  ui.importFile.addEventListener('click', () => ui.importInput.click());
+  ui.importInput.addEventListener('change', () => {
+    const [file] = ui.importInput.files;
+    ui.importInput.value = '';
+    if (file) importSettings(file);
+  });
   ui.sendAll.addEventListener('click', async () => {
     for (const card of cards) await sendProfile(card);
   });

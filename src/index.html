@@ -92,6 +92,9 @@
     <button id="btn-power-on" disabled>Courant ON</button>
     <button id="btn-power-off" class="danger" disabled>Courant OFF</button>
     <button id="btn-send-all" disabled>Envoyer les 6 profils</button>
+    <button id="btn-export" title="Télécharger les profils et réglages en JSON">Exporter</button>
+    <button id="btn-import" title="Charger un fichier exporté">Importer</button>
+    <input id="import-file" type="file" accept="application/json,.json" hidden>
   </header>
 
   <p id="unsupported">
@@ -126,6 +129,8 @@
         <select class="preset"></select>
         <button class="send">Envoyer le profil</button>
         <button class="copy">Copier vers toutes</button>
+        <button class="save-preset">Enregistrer le profil</button>
+        <button class="delete-preset danger" hidden>Supprimer</button>
       </div>
     </section>
   </template>
