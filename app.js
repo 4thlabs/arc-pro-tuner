@@ -185,6 +185,7 @@ class Powerbase extends EventTarget {
   #profiles = new Map();
   #queue = Promise.resolve();
   #commandPending = false;
+  #onDisconnect = () => this.#emit('disconnect');
 
   get connected() {
     return Boolean(this.#device?.gatt.connected);
@@ -195,37 +196,22 @@ class Powerbase extends EventTarget {
       filters: [{ services: [UUID.service] }, { namePrefix: 'Scalextric' }],
       optionalServices: OPTIONAL_SERVICES,
     });
-    this.#device.addEventListener('gattserverdisconnected', () => this.#emit('disconnect'));
+    this.#device.removeEventListener('gattserverdisconnected', this.#onDisconnect);
+    this.#device.addEventListener('gattserverdisconnected', this.#onDisconnect);
 
-    const server = await this.#device.gatt.connect();
-    const services = await server.getPrimaryServices();
-    const characteristics = await this.#collectCharacteristics(services);
-
-    this.#command = characteristics.get(UUID.command);
-    if (!this.#command) throw new Error('Caractéristique Command (3B0A) introuvable');
-
-    for (let carId = 1; carId <= CAR_COUNT; carId++) {
-      const profile = characteristics.get(UUID.profile(carId));
-      if (profile) this.#profiles.set(carId, profile);
+    try {
+      await this.#initialize(await this.#device.gatt.connect());
+      return { name: this.#device.name, powered: await this.#readPowered() };
+    } catch (error) {
+      // Never leave a half-initialized link open: close it so a retry starts clean.
+      this.disconnect();
+      throw error;
     }
-    if (this.#profiles.size < CAR_COUNT) {
-      const found = services.map((s) => s.uuid.slice(4, 8)).join(', ');
-      log(`Profils introuvables (${this.#profiles.size}/6). Services vus : ${found}`, 'error');
-    }
-
-    const throttle = characteristics.get(UUID.throttle);
-    if (throttle) {
-      throttle.addEventListener('characteristicvaluechanged', (event) =>
-        this.#emit('throttle', decodeThrottle(event.target.value)),
-      );
-      await throttle.startNotifications();
-    }
-
-    return { name: this.#device.name, powered: await this.#readPowered() };
   }
 
   disconnect() {
-    this.#device?.gatt.disconnect();
+    if (this.connected) this.#device.gatt.disconnect();
+    this.#command = null;
   }
 
   /**
@@ -249,6 +235,32 @@ class Powerbase extends EventTarget {
         await characteristic.writeValueWithResponse(packet);
       }
     });
+  }
+
+  async #initialize(server) {
+    const services = await server.getPrimaryServices();
+    const characteristics = await this.#collectCharacteristics(services);
+
+    this.#profiles.clear();
+    this.#command = characteristics.get(UUID.command);
+    if (!this.#command) throw new Error('Caractéristique Command (3B0A) introuvable');
+
+    for (let carId = 1; carId <= CAR_COUNT; carId++) {
+      const profile = characteristics.get(UUID.profile(carId));
+      if (profile) this.#profiles.set(carId, profile);
+    }
+    if (this.#profiles.size < CAR_COUNT) {
+      const found = services.map((s) => s.uuid.slice(4, 8)).join(', ');
+      log(`Profils introuvables (${this.#profiles.size}/6). Services vus : ${found}`, 'error');
+    }
+
+    const throttle = characteristics.get(UUID.throttle);
+    if (throttle) {
+      throttle.addEventListener('characteristicvaluechanged', (event) =>
+        this.#emit('throttle', decodeThrottle(event.target.value)),
+      );
+      await throttle.startNotifications();
+    }
   }
 
   // GATT allows one operation at a time: every write goes through this queue.
@@ -505,10 +517,7 @@ function main() {
   const commandPacket = () =>
     encodeCommand(trackPowered ? CommandState.RACING : CommandState.NO_POWER, settings);
 
-  const sendCommand = () => {
-    if (!powerbase.connected) return Promise.resolve();
-    return powerbase.sendCommand(commandPacket).catch((error) => log(`Commande : ${error.message}`, 'error'));
-  };
+  const sendCommand = () => (powerbase.connected ? powerbase.sendCommand(commandPacket) : Promise.resolve());
 
   const sendProfile = async (card) => {
     try {
@@ -526,7 +535,7 @@ function main() {
         settings: carSettings,
         onCommandChange: () => {
           saveSettings(settings);
-          sendCommand();
+          sendCommand().catch((error) => log(`Commande : ${error.message}`, 'error'));
         },
         onProfileChange: () => saveSettings(settings),
         onSend: sendProfile,
@@ -547,9 +556,15 @@ function main() {
   };
 
   const setTrackPower = async (on) => {
+    const previous = trackPowered;
     trackPowered = on;
-    await sendCommand();
-    log(on ? 'Courant ON' : 'Courant OFF', 'ok');
+    try {
+      await sendCommand();
+      log(on ? 'Courant ON' : 'Courant OFF', 'ok');
+    } catch (error) {
+      trackPowered = previous;
+      log(`Courant ${on ? 'ON' : 'OFF'} non envoyé : ${error.message}`, 'error');
+    }
   };
 
   // Throttle notifications arrive many times per second: render once per frame.
