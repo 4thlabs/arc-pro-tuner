@@ -555,14 +555,14 @@ function main() {
     for (const card of cards) card.setConnected(connected);
   };
 
+  // The requested state is kept even if the write fails: the next Command write
+  // carries it again, so an old failure can never bring back an older state.
   const setTrackPower = async (on) => {
-    const previous = trackPowered;
     trackPowered = on;
     try {
       await sendCommand();
       log(on ? 'Courant ON' : 'Courant OFF', 'ok');
     } catch (error) {
-      trackPowered = previous;
       log(`Courant ${on ? 'ON' : 'OFF'} non envoyé : ${error.message}`, 'error');
     }
   };
