@@ -168,15 +168,15 @@ function sanitizeCar(raw = {}) {
   };
 }
 
+// Object.fromEntries defines own properties, so any name (even "__proto__") is kept.
 function sanitizePresets(raw) {
-  const presets = {};
-  if (raw && typeof raw === 'object') {
-    for (const [name, profile] of Object.entries(raw)) {
-      const cleanName = String(name).trim().slice(0, 40);
-      if (cleanName) presets[cleanName] = sanitizeProfile(profile);
-    }
-  }
-  return presets;
+  if (!raw || typeof raw !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(raw)
+      .map(([name, profile]) => [String(name).trim().slice(0, 40), profile])
+      .filter(([name]) => name)
+      .map(([name, profile]) => [name, sanitizeProfile(profile)]),
+  );
 }
 
 function loadSettings() {
@@ -639,7 +639,9 @@ function main() {
       : '';
     const name = window.prompt('Nom du profil', current)?.trim().slice(0, 40);
     if (!name) return;
-    if (name in userPresets && name !== current && !window.confirm(`Remplacer le profil « ${name} » ?`)) return;
+    const existing = Object.hasOwn(userPresets, name) ? userPresets[name] : null;
+    const unchanged = existing && existing.values.every((v, i) => v === card.settings.values[i]);
+    if (existing && !unchanged && !window.confirm(`Remplacer le profil « ${name} » ?`)) return;
 
     userPresets = { ...userPresets, [name]: sanitizeProfile(card.settings) };
     saveUserPresets(userPresets);
