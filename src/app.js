@@ -30,16 +30,19 @@ const CommandState = {
 };
 
 const CAR_COLORS = [
-  { name: 'Rouge', css: '#e53935' },
-  { name: 'Vert', css: '#43a047' },
-  { name: 'Bleu', css: '#1e88e5' },
-  { name: 'Jaune', css: '#fdd835' },
-  { name: 'Orange', css: '#fb8c00' },
-  { name: 'Blanc', css: '#f5f5f5' },
+  { name: 'rouge', css: '#e53935' },
+  { name: 'verte', css: '#43a047' },
+  { name: 'bleue', css: '#1e88e5' },
+  { name: 'jaune', css: '#fbc02d' },
+  { name: 'orange', css: '#fb8c00' },
+  { name: 'blanche', css: '#f2f2f2' },
 ];
 
+// Curve canvas: inner padding (canvas pixels) and colors.
+const GRAPH = { pad: 24, grid: '#22272d', reference: '#3a414a', label: '#6b737d', cap: 'rgba(255, 255, 255, .04)' };
+
 const PRESETS = {
-  linear: { label: 'Linéaire (usine)', deadzone: 0, start: 0, max: 100, curve: 1 },
+  linear: { label: "Linéaire (d'usine)", deadzone: 0, start: 0, max: 100, curve: 1 },
   soft: { label: 'Doux', deadzone: 2, start: 5, max: 85, curve: 1.4 },
   verySoft: { label: 'Très doux', deadzone: 3, start: 5, max: 70, curve: 1.8 },
   punchy: { label: 'Nerveux', deadzone: 0, start: 10, max: 100, curve: 0.7 },
@@ -51,6 +54,10 @@ const DEFAULT_CAR = { power: 100, brake: 0, preset: 'linear', ...PRESETS.linear 
 delete DEFAULT_CAR.label;
 
 const STORAGE_KEY = 'arc-tuner/settings/v1';
+const PRESETS_KEY = 'arc-tuner/presets/v1';
+const USER_PRESET_PREFIX = 'user:';
+const EXPORT_FORMAT = 'arc-tuner';
+const EXPORT_VERSION = 1;
 
 // ---------------------------------------------------------------------------
 // Protocol: pure encoders / decoders
@@ -138,11 +145,41 @@ function buildProfile({ deadzone, start, max, curve }) {
 // Settings persisted in localStorage
 // ---------------------------------------------------------------------------
 
-function sanitizeCar(raw) {
-  const car = { ...DEFAULT_CAR, ...raw };
-  const isProfile = Array.isArray(car.values) && car.values.length === PROFILE_LENGTH;
-  car.values = isProfile ? car.values.map((v) => clamp(Math.round(v) || 0, 0, 255)) : buildProfile(car);
-  return car;
+const toNumber = (value, fallback, min, max) =>
+  Number.isFinite(Number(value)) ? clamp(Number(value), min, max) : fallback;
+
+/** Validates a profile coming from storage or an imported file. */
+function sanitizeProfile(raw = {}) {
+  const base = PRESETS.linear;
+  const profile = {
+    deadzone: Math.round(toNumber(raw.deadzone, base.deadzone, 0, 20)),
+    start: Math.round(toNumber(raw.start, base.start, 0, 60)),
+    max: Math.round(toNumber(raw.max, base.max, 10, 100)),
+    curve: toNumber(raw.curve, base.curve, 0.3, 3),
+  };
+  const hasValues = Array.isArray(raw.values) && raw.values.length === PROFILE_LENGTH;
+  profile.values = hasValues ? raw.values.map((v) => Math.round(toNumber(v, 0, 0, 255))) : buildProfile(profile);
+  return profile;
+}
+
+function sanitizeCar(raw = {}) {
+  return {
+    ...sanitizeProfile(raw),
+    power: Math.round(toNumber(raw.power, DEFAULT_CAR.power, 0, 100)),
+    brake: Math.round(toNumber(raw.brake, DEFAULT_CAR.brake, 0, 255)),
+    preset: typeof raw.preset === 'string' ? raw.preset : DEFAULT_CAR.preset,
+  };
+}
+
+// Object.fromEntries defines own properties, so any name (even "__proto__") is kept.
+function sanitizePresets(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(raw)
+      .map(([name, profile]) => [String(name).trim().slice(0, 40), profile])
+      .filter(([name]) => name)
+      .map(([name, profile]) => [name, sanitizeProfile(profile)]),
+  );
 }
 
 function loadSettings() {
@@ -159,6 +196,47 @@ function loadSettings() {
 
 function saveSettings(cars) {
   localStorage.setItem(STORAGE_KEY, JSON.stringify({ cars }));
+}
+
+function loadUserPresets() {
+  try {
+    return sanitizePresets(JSON.parse(localStorage.getItem(PRESETS_KEY)));
+  } catch {
+    return {};
+  }
+}
+
+function saveUserPresets(presets) {
+  localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+}
+
+// ---------------------------------------------------------------------------
+// Export / import as a JSON file
+// ---------------------------------------------------------------------------
+
+function exportToFile(cars, presets) {
+  const data = {
+    format: EXPORT_FORMAT,
+    version: EXPORT_VERSION,
+    exportedAt: new Date().toISOString(),
+    presets,
+    cars,
+  };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const link = Object.assign(document.createElement('a'), {
+    href: url,
+    download: `arc-tuner-${new Date().toISOString().slice(0, 10)}.json`,
+  });
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+/** Reads an export file. Returns validated presets, and the 6 cars if present. */
+async function importFromFile(file) {
+  const data = JSON.parse(await file.text());
+  if (data?.format !== EXPORT_FORMAT) throw new Error("ce n'est pas un export ARC Pro Tuner");
+  const cars = Array.isArray(data.cars) && data.cars.length === CAR_COUNT ? data.cars.map(sanitizeCar) : null;
+  return { presets: sanitizePresets(data.presets), cars };
 }
 
 // ---------------------------------------------------------------------------
@@ -313,35 +391,49 @@ const SLIDER_FORMAT = {
 const PROFILE_KEYS = ['deadzone', 'start', 'max', 'curve'];
 
 class CarCard {
-  constructor({ carId, settings, onCommandChange, onProfileChange, onSend, onCopy }) {
+  constructor({
+    carId,
+    settings,
+    getUserPresets,
+    onCommandChange,
+    onProfileChange,
+    onSend,
+    onCopy,
+    onSavePreset,
+    onDeletePreset,
+  }) {
     this.carId = carId;
     this.settings = settings;
     this.live = null;
+    this.getUserPresets = getUserPresets;
     this.callbacks = { onCommandChange, onProfileChange };
 
     const root = document.getElementById('car-template').content.firstElementChild.cloneNode(true);
     const color = CAR_COLORS[carId - 1];
+    this.color = color.css;
     root.style.setProperty('--car', color.css);
-    root.querySelector('.name').textContent = `${carId} · ${color.name}`;
+    root.querySelector('.name').textContent = `Voiture ${carId} · ${color.name}`;
 
     this.el = {
       root,
       version: root.querySelector('.version'),
-      trigger: root.querySelector('.trigger'),
-      bar: root.querySelector('.bar div'),
-      brake: root.querySelector('.tag.brake'),
-      lane: root.querySelector('.tag.lane'),
+      bar: root.querySelector('.live i'),
+      flags: root.querySelector('.flags'),
       canvas: root.querySelector('canvas'),
       preset: root.querySelector('.preset'),
       send: root.querySelector('.send'),
+      deletePreset: root.querySelector('.delete-preset'),
       sliders: [...root.querySelectorAll('input[type="range"]')],
     };
 
-    this.#buildPresetSelect();
+    this.#bindPresetSelect();
     this.#bindSliders();
     this.#bindDrawing();
     this.el.send.addEventListener('click', () => onSend(this));
     root.querySelector('.copy').addEventListener('click', () => onCopy(this));
+    root.querySelector('.reset').addEventListener('click', () => this.resetProfile());
+    root.querySelector('.save-preset').addEventListener('click', () => onSavePreset(this));
+    this.el.deletePreset.addEventListener('click', () => onDeletePreset(this.settings.preset.slice(USER_PRESET_PREFIX.length)));
 
     this.refresh();
   }
@@ -352,12 +444,18 @@ class CarCard {
 
   setLive(live) {
     this.live = live;
-    this.el.trigger.textContent = `gâchette ${String(live.trigger).padStart(2, '0')}/${TRIGGER_MAX}`;
+    const present = live.controllerVersion > 0;
     this.el.bar.style.width = `${(live.trigger / TRIGGER_MAX) * 100}%`;
-    this.el.brake.classList.toggle('on', live.brake);
-    this.el.lane.classList.toggle('on', live.lane);
-    this.el.version.textContent = live.controllerVersion ? `manette v${live.controllerVersion}` : 'pas de manette';
+    this.el.flags.textContent = present
+      ? `gâchette ${live.trigger}/${TRIGGER_MAX}${live.brake ? ' · FREIN' : ''}${live.lane ? ' · VOIE' : ''}`
+      : 'manette absente';
+    this.el.version.textContent = present ? `manette v${live.controllerVersion}` : '—';
     this.draw();
+  }
+
+  /** Back to the factory linear curve. Power and brake are left as they are. */
+  resetProfile() {
+    this.applyProfile({ ...PRESETS.linear, preset: 'linear', values: buildProfile(PRESETS.linear) });
   }
 
   /** Replaces the profile settings (preset or copy from another car). */
@@ -373,66 +471,102 @@ class CarCard {
       slider.value = this.settings[key];
       slider.nextElementSibling.textContent = SLIDER_FORMAT[key](this.settings[key]);
     }
-    this.el.preset.value = this.settings.preset;
+    this.updatePresetOptions();
+  }
+
+  /** Rebuilds the preset list: built-in presets, then the user's saved profiles. */
+  updatePresetOptions() {
+    const select = this.el.preset;
+    const builtIn = Object.entries(PRESETS).map(([key, preset]) => new Option(preset.label, key));
+    const saved = document.createElement('optgroup');
+    saved.label = 'Mes profils';
+    saved.append(...Object.keys(this.getUserPresets()).sort().map((name) => new Option(name, USER_PRESET_PREFIX + name)));
+    select.replaceChildren(...builtIn, ...(saved.children.length ? [saved] : []), new Option('Personnalisé', CUSTOM_PRESET));
+
+    if (![...select.options].some((option) => option.value === this.settings.preset)) {
+      this.settings.preset = CUSTOM_PRESET;
+    }
+    select.value = this.settings.preset;
+    this.el.deletePreset.hidden = !this.settings.preset.startsWith(USER_PRESET_PREFIX);
     this.draw();
+  }
+
+  #markCustom() {
+    this.settings.preset = CUSTOM_PRESET;
+    this.el.preset.value = CUSTOM_PRESET;
+    this.el.deletePreset.hidden = true;
   }
 
   draw() {
     const { canvas } = this.el;
     const ctx = canvas.getContext('2d');
     const { width: w, height: h } = canvas;
-    const pad = 12;
-    const x = (i) => pad + (i / (PROFILE_LENGTH - 1)) * (w - 2 * pad);
-    const y = (v) => h - pad - (v / 255) * (h - 2 * pad);
-    const color = getComputedStyle(this.el.root).getPropertyValue('--car');
+    const { pad } = GRAPH;
+    const x = (i) => pad + ((w - 2 * pad) * i) / (PROFILE_LENGTH - 1);
+    const y = (v) => h - pad - ((h - 2 * pad) * v) / 255;
+    const line = (x1, y1, x2, y2) => {
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+    };
 
     ctx.clearRect(0, 0, w, h);
 
-    ctx.strokeStyle = '#2e3542';
+    ctx.strokeStyle = GRAPH.grid;
     ctx.lineWidth = 1;
     for (let k = 0; k <= 4; k++) {
-      ctx.beginPath();
-      ctx.moveTo(pad, y((255 * k) / 4));
-      ctx.lineTo(w - pad, y((255 * k) / 4));
-      ctx.stroke();
+      const gx = pad + ((w - 2 * pad) * k) / 4;
+      const gy = pad + ((h - 2 * pad) * k) / 4;
+      line(pad, gy, w - pad, gy);
+      line(gx, pad, gx, h - pad);
     }
 
-    ctx.strokeStyle = color;
+    // Factory linear profile, for reference.
+    ctx.setLineDash([6, 6]);
+    ctx.strokeStyle = GRAPH.reference;
+    line(x(0), y(3), x(PROFILE_LENGTH - 1), y(255));
+    ctx.setLineDash([]);
+
+    // The powerbase caps the curve with the power setting: shade what is cut off.
+    const cap = y((this.settings.power / 100) * 255);
+    ctx.fillStyle = GRAPH.cap;
+    ctx.fillRect(pad, pad, w - 2 * pad, cap - pad);
+
+    ctx.strokeStyle = this.color;
     ctx.lineWidth = 3;
     ctx.beginPath();
     this.settings.values.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
     ctx.stroke();
 
-    // The powerbase caps the curve with the power setting.
-    if (this.settings.power < 100) {
-      const cap = y((this.settings.power / 100) * 255);
-      ctx.strokeStyle = '#ff5c5c';
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(pad, cap);
-      ctx.lineTo(w - pad, cap);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    if (this.live) {
+    if (this.live?.controllerVersion) {
       const i = this.live.trigger;
       ctx.fillStyle = '#fff';
       ctx.beginPath();
       ctx.arc(x(i), y(this.settings.values[i]), 7, 0, 2 * Math.PI);
       ctx.fill();
     }
+
+    ctx.fillStyle = GRAPH.label;
+    ctx.font = '20px system-ui';
+    ctx.fillText('gâchette →', w - pad - 110, h - 4);
+    ctx.save();
+    ctx.translate(16, pad + 70);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText('sortie', 0, 0);
+    ctx.restore();
   }
 
-  #buildPresetSelect() {
-    const options = Object.entries(PRESETS).map(([key, preset]) => new Option(preset.label, key));
-    options.push(new Option('Personnalisé', CUSTOM_PRESET));
-    this.el.preset.append(...options);
+
+  #bindPresetSelect() {
     this.el.preset.addEventListener('change', () => {
-      const preset = PRESETS[this.el.preset.value];
-      if (!preset) return;
-      this.applyProfile({ ...preset, preset: this.el.preset.value, values: buildProfile(preset) });
+      const key = this.el.preset.value;
+      if (key.startsWith(USER_PRESET_PREFIX)) {
+        const saved = this.getUserPresets()[key.slice(USER_PRESET_PREFIX.length)];
+        if (saved) this.applyProfile({ ...saved, preset: key });
+      } else if (PRESETS[key]) {
+        this.applyProfile({ ...PRESETS[key], preset: key, values: buildProfile(PRESETS[key]) });
+      }
     });
   }
 
@@ -445,8 +579,7 @@ class CarCard {
 
         if (PROFILE_KEYS.includes(key)) {
           this.settings.values = buildProfile(this.settings);
-          this.settings.preset = CUSTOM_PRESET;
-          this.el.preset.value = CUSTOM_PRESET;
+          this.#markCustom();
           this.callbacks.onProfileChange(this);
         } else {
           this.callbacks.onCommandChange(this);
@@ -461,10 +594,14 @@ class CarCard {
     const { canvas } = this.el;
     let last = null;
 
+    // Pointer position to (notch, value), in canvas pixels so the padding matches draw().
     const pointAt = (event) => {
       const rect = canvas.getBoundingClientRect();
-      const i = Math.round(((event.clientX - rect.left) / rect.width) * (PROFILE_LENGTH - 1));
-      const v = Math.round((1 - (event.clientY - rect.top) / rect.height) * 255);
+      const { pad } = GRAPH;
+      const cx = ((event.clientX - rect.left) * canvas.width) / rect.width;
+      const cy = ((event.clientY - rect.top) * canvas.height) / rect.height;
+      const i = Math.round(((cx - pad) / (canvas.width - 2 * pad)) * (PROFILE_LENGTH - 1));
+      const v = Math.round(((canvas.height - pad - cy) / (canvas.height - 2 * pad)) * 255);
       return { i: clamp(i, 0, PROFILE_LENGTH - 1), v: clamp(v, 0, 255) };
     };
 
@@ -490,8 +627,7 @@ class CarCard {
     });
     canvas.addEventListener('pointerup', () => {
       last = null;
-      this.settings.preset = CUSTOM_PRESET;
-      this.el.preset.value = CUSTOM_PRESET;
+      this.#markCustom();
       this.callbacks.onProfileChange(this);
     });
   }
@@ -503,15 +639,68 @@ class CarCard {
 
 function main() {
   const settings = loadSettings();
+  let userPresets = loadUserPresets();
   const powerbase = new Powerbase();
   let trackPowered = false;
 
   const ui = {
     status: document.getElementById('status'),
+    statusDot: document.getElementById('status-dot'),
     connect: document.getElementById('btn-connect'),
+    disconnect: document.getElementById('btn-disconnect'),
     powerOn: document.getElementById('btn-power-on'),
     powerOff: document.getElementById('btn-power-off'),
     sendAll: document.getElementById('btn-send-all'),
+    exportFile: document.getElementById('btn-export'),
+    importFile: document.getElementById('btn-import'),
+    importInput: document.getElementById('import-file'),
+  };
+
+  const refreshPresetLists = () => {
+    for (const card of cards) card.updatePresetOptions();
+    saveSettings(settings);
+  };
+
+  const savePreset = (card) => {
+    const current = card.settings.preset.startsWith(USER_PRESET_PREFIX)
+      ? card.settings.preset.slice(USER_PRESET_PREFIX.length)
+      : '';
+    const name = window.prompt('Nom du profil', current)?.trim().slice(0, 40);
+    if (!name) return;
+    const existing = Object.hasOwn(userPresets, name) ? userPresets[name] : null;
+    const unchanged = existing && existing.values.every((v, i) => v === card.settings.values[i]);
+    if (existing && !unchanged && !window.confirm(`Remplacer le profil « ${name} » ?`)) return;
+
+    userPresets = { ...userPresets, [name]: sanitizeProfile(card.settings) };
+    saveUserPresets(userPresets);
+    card.settings.preset = USER_PRESET_PREFIX + name;
+    refreshPresetLists();
+    log(`Profil « ${name} » enregistré`, 'ok');
+  };
+
+  const deletePreset = (name) => {
+    if (!window.confirm(`Supprimer le profil « ${name} » ?`)) return;
+    const { [name]: _removed, ...rest } = userPresets;
+    userPresets = rest;
+    saveUserPresets(userPresets);
+    refreshPresetLists(); // Cards that used it switch to « Personnalisé » and keep their curve.
+    log(`Profil « ${name} » supprimé`);
+  };
+
+  const importSettings = async (file) => {
+    try {
+      const imported = await importFromFile(file);
+      userPresets = { ...userPresets, ...imported.presets };
+      saveUserPresets(userPresets);
+      if (imported.cars) imported.cars.forEach((car, i) => Object.assign(settings[i], car));
+      for (const card of cards) card.refresh();
+      saveSettings(settings);
+      const count = Object.keys(imported.presets).length;
+      log(`Import : ${count} profil(s)${imported.cars ? ' et réglages des 6 voitures' : ''}`, 'ok');
+      if (imported.cars) sendCommand().catch((error) => log(`Commande : ${error.message}`, 'error'));
+    } catch (error) {
+      log(`Import impossible : ${error.message}`, 'error');
+    }
   };
 
   const commandPacket = () =>
@@ -533,6 +722,9 @@ function main() {
       new CarCard({
         carId: i + 1,
         settings: carSettings,
+        getUserPresets: () => userPresets,
+        onSavePreset: savePreset,
+        onDeletePreset: deletePreset,
         onCommandChange: () => {
           saveSettings(settings);
           sendCommand().catch((error) => log(`Commande : ${error.message}`, 'error'));
@@ -549,8 +741,9 @@ function main() {
 
   const setConnected = (connected, label) => {
     ui.status.textContent = label;
-    ui.status.classList.toggle('on', connected);
-    ui.connect.textContent = connected ? 'Déconnecter' : 'Connecter';
+    ui.statusDot.classList.toggle('on', connected);
+    ui.connect.disabled = connected || !navigator.bluetooth;
+    ui.disconnect.disabled = !connected;
     for (const button of [ui.powerOn, ui.powerOff, ui.sendAll]) button.disabled = !connected;
     for (const card of cards) card.setConnected(connected);
   };
@@ -584,11 +777,8 @@ function main() {
     log('Powerbase déconnectée', 'error');
   });
 
+  ui.disconnect.addEventListener('click', () => powerbase.disconnect());
   ui.connect.addEventListener('click', async () => {
-    if (powerbase.connected) {
-      powerbase.disconnect();
-      return;
-    }
     try {
       ui.status.textContent = 'Connexion…';
       const { name, powered } = await powerbase.connect();
@@ -603,6 +793,13 @@ function main() {
 
   ui.powerOn.addEventListener('click', () => setTrackPower(true));
   ui.powerOff.addEventListener('click', () => setTrackPower(false));
+  ui.exportFile.addEventListener('click', () => exportToFile(settings, userPresets));
+  ui.importFile.addEventListener('click', () => ui.importInput.click());
+  ui.importInput.addEventListener('change', () => {
+    const [file] = ui.importInput.files;
+    ui.importInput.value = '';
+    if (file) importSettings(file);
+  });
   ui.sendAll.addEventListener('click', async () => {
     for (const card of cards) await sendProfile(card);
   });
