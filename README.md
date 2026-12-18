@@ -16,7 +16,7 @@ src/index.html      la page (HTML + CSS)
 src/app.js          toute la logique (protocole, Bluetooth, interface)
 doc/protocol.md     le protocole BLE de la powerbase
 Dockerfile          image nginx qui sert la page
-.github/workflows/  build de l'image et publication sur GHCR
+.github/workflows/  vérif du JS, build et publication de l'image sur GHCR (main)
 ```
 
 Pas de dépendance, pas de build.
@@ -38,7 +38,7 @@ docker build -t arc-pro-tunner .
 docker run --rm -p 8000:80 arc-pro-tunner
 ```
 
-La CI construit l'image à chaque PR et la publie sur `ghcr.io/4thlabs/arc-pro-tunner` à chaque push sur `main` (tag `latest`) et à chaque tag `v*`.
+La CI vérifie le JS à chaque PR. L'image n'est construite que sur `main`, puis publiée sur `ghcr.io/4thlabs/arc-pro-tunner` (tags `latest` et `sha-…`).
 
 Exemple de stack Swarm derrière Traefik (à adapter à ta config) :
 
