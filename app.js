@@ -1,0 +1,602 @@
+// ARC Pro Tuner: throttle profiles, power and brake for the Scalextric ARC Pro powerbase.
+// Protocol reference: doc/protocol.md
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const ble = (short) => `0000${short.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`;
+
+const UUID = {
+  service: ble(0x3b08),
+  throttle: ble(0x3b09),
+  command: ble(0x3b0a),
+  profile: (carId) => ble(0xff00 + carId), // FF01..FF06
+};
+
+// Services Web Bluetooth is allowed to open. The FF0x profile characteristics are
+// not confirmed to live in 0x3B08, so two common vendor services are listed too.
+const OPTIONAL_SERVICES = [UUID.service, 'device_information', ble(0xff00), ble(0xfff0)];
+
+const CAR_COUNT = 6;
+const TRIGGER_MAX = 63;
+const PROFILE_LENGTH = 64;
+const PROFILE_CHUNK = 16;
+const PACKET_LENGTH = 20;
+
+const CommandState = {
+  NO_POWER: 0,
+  RACING: 3,
+};
+
+const CAR_COLORS = [
+  { name: 'Rouge', css: '#e53935' },
+  { name: 'Vert', css: '#43a047' },
+  { name: 'Bleu', css: '#1e88e5' },
+  { name: 'Jaune', css: '#fdd835' },
+  { name: 'Orange', css: '#fb8c00' },
+  { name: 'Blanc', css: '#f5f5f5' },
+];
+
+const PRESETS = {
+  linear: { label: 'Linéaire (usine)', deadzone: 0, start: 0, max: 100, curve: 1 },
+  soft: { label: 'Doux', deadzone: 2, start: 5, max: 85, curve: 1.4 },
+  verySoft: { label: 'Très doux', deadzone: 3, start: 5, max: 70, curve: 1.8 },
+  punchy: { label: 'Nerveux', deadzone: 0, start: 10, max: 100, curve: 0.7 },
+  beginner: { label: 'Débutant', deadzone: 3, start: 5, max: 50, curve: 1.3 },
+};
+const CUSTOM_PRESET = 'custom';
+
+const DEFAULT_CAR = { power: 100, brake: 0, preset: 'linear', ...PRESETS.linear };
+delete DEFAULT_CAR.label;
+
+const STORAGE_KEY = 'arc-tuner/settings/v1';
+
+// ---------------------------------------------------------------------------
+// Protocol: pure encoders / decoders
+// ---------------------------------------------------------------------------
+
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+/** Power in percent (0..100) to the 6-bit power multiplier (0..63). */
+const percentToMultiplier = (percent) => Math.round((clamp(percent, 0, 100) * TRIGGER_MAX) / 100);
+
+/** 20-byte Command payload: [state, power x6, rumble x6, brake x6, kers mask]. */
+function encodeCommand(state, cars) {
+  const packet = new Uint8Array(PACKET_LENGTH);
+  packet[0] = state;
+  cars.forEach((car, i) => {
+    packet[1 + i] = percentToMultiplier(car.power) & 0x3f; // bit 6 unknown, bit 7 ghost: kept off
+    packet[7 + i] = 0; // rumble
+    packet[13 + i] = clamp(car.brake, 0, 255);
+  });
+  packet[19] = 0; // KERS mask
+  return packet;
+}
+
+/** 64 profile values to four 20-byte packets: [chunk index, 16 values, 3 bytes padding]. */
+function encodeProfile(values) {
+  const packets = [];
+  for (let chunk = 0; chunk < PROFILE_LENGTH / PROFILE_CHUNK; chunk++) {
+    const packet = new Uint8Array(PACKET_LENGTH);
+    packet[0] = chunk;
+    packet.set(values.slice(chunk * PROFILE_CHUNK, (chunk + 1) * PROFILE_CHUNK), 1);
+    packets.push(packet);
+  }
+  return packets;
+}
+
+/** 20-byte Throttle notification. */
+function decodeThrottle(view) {
+  const flags = view.getUint8(11);
+  const cars = [];
+  for (let i = 0; i < CAR_COUNT; i++) {
+    const byte = view.getUint8(1 + i);
+    cars.push({
+      trigger: byte & 0x3f,
+      brake: Boolean(byte & 0x40),
+      lane: Boolean(byte & 0x80),
+      controllerVersion: view.getUint8(14 + i),
+    });
+  }
+  return {
+    sequence: view.getUint8(0),
+    timestamp: view.getUint32(7, true),
+    digital: Boolean(flags & 0x01),
+    picVersion: view.getUint8(12),
+    baseVersion: view.getUint8(13),
+    cars,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Throttle profile math
+// ---------------------------------------------------------------------------
+
+/**
+ * Builds a 64-value profile (0..255) from the curve settings.
+ * deadzone: notches that give no power, start/max: output range in percent,
+ * curve: exponent (1 linear, > 1 softer start, < 1 more aggressive).
+ */
+function buildProfile({ deadzone, start, max, curve }) {
+  const top = PROFILE_LENGTH - 1;
+  const low = Math.min(start, max);
+  const values = [];
+  for (let i = 0; i < PROFILE_LENGTH; i++) {
+    if (i < deadzone) {
+      values.push(0);
+      continue;
+    }
+    const x = deadzone >= top ? 1 : (i - deadzone) / (top - deadzone);
+    const percent = low + (max - low) * x ** curve;
+    values.push(Math.round(percent * 2.55));
+  }
+  return values;
+}
+
+// ---------------------------------------------------------------------------
+// Settings persisted in localStorage
+// ---------------------------------------------------------------------------
+
+function sanitizeCar(raw) {
+  const car = { ...DEFAULT_CAR, ...raw };
+  const isProfile = Array.isArray(car.values) && car.values.length === PROFILE_LENGTH;
+  car.values = isProfile ? car.values.map((v) => clamp(Math.round(v) || 0, 0, 255)) : buildProfile(car);
+  return car;
+}
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    if (Array.isArray(saved?.cars) && saved.cars.length === CAR_COUNT) {
+      return saved.cars.map(sanitizeCar);
+    }
+  } catch {
+    // Corrupted storage: fall back to defaults.
+  }
+  return Array.from({ length: CAR_COUNT }, () => sanitizeCar({}));
+}
+
+function saveSettings(cars) {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ cars }));
+}
+
+// ---------------------------------------------------------------------------
+// Log
+// ---------------------------------------------------------------------------
+
+const logBox = document.getElementById('log');
+
+function log(message, level = 'info') {
+  const line = document.createElement('div');
+  line.className = level;
+  line.textContent = `${new Date().toLocaleTimeString()}  ${message}`;
+  logBox.prepend(line);
+  if (level === 'error') console.error(message);
+}
+
+// ---------------------------------------------------------------------------
+// Powerbase: Web Bluetooth connection
+// ---------------------------------------------------------------------------
+
+class Powerbase extends EventTarget {
+  #device = null;
+  #command = null;
+  #profiles = new Map();
+  #queue = Promise.resolve();
+  #commandPending = false;
+
+  get connected() {
+    return Boolean(this.#device?.gatt.connected);
+  }
+
+  async connect() {
+    this.#device = await navigator.bluetooth.requestDevice({
+      filters: [{ services: [UUID.service] }, { namePrefix: 'Scalextric' }],
+      optionalServices: OPTIONAL_SERVICES,
+    });
+    this.#device.addEventListener('gattserverdisconnected', () => this.#emit('disconnect'));
+
+    const server = await this.#device.gatt.connect();
+    const services = await server.getPrimaryServices();
+    const characteristics = await this.#collectCharacteristics(services);
+
+    this.#command = characteristics.get(UUID.command);
+    if (!this.#command) throw new Error('Caractéristique Command (3B0A) introuvable');
+
+    for (let carId = 1; carId <= CAR_COUNT; carId++) {
+      const profile = characteristics.get(UUID.profile(carId));
+      if (profile) this.#profiles.set(carId, profile);
+    }
+    if (this.#profiles.size < CAR_COUNT) {
+      const found = services.map((s) => s.uuid.slice(4, 8)).join(', ');
+      log(`Profils introuvables (${this.#profiles.size}/6). Services vus : ${found}`, 'error');
+    }
+
+    const throttle = characteristics.get(UUID.throttle);
+    if (throttle) {
+      throttle.addEventListener('characteristicvaluechanged', (event) =>
+        this.#emit('throttle', decodeThrottle(event.target.value)),
+      );
+      await throttle.startNotifications();
+    }
+
+    return { name: this.#device.name, powered: await this.#readPowered() };
+  }
+
+  disconnect() {
+    this.#device?.gatt.disconnect();
+  }
+
+  /**
+   * Sends the Command packet. Calls made while a write is pending are merged:
+   * only the latest state is sent, so dragging a slider does not flood the link.
+   */
+  sendCommand(getPacket) {
+    if (this.#commandPending) return this.#queue;
+    this.#commandPending = true;
+    return this.#enqueue(() => {
+      this.#commandPending = false;
+      return this.#command.writeValueWithResponse(getPacket());
+    });
+  }
+
+  sendProfile(carId, values) {
+    const characteristic = this.#profiles.get(carId);
+    if (!characteristic) return Promise.reject(new Error(`Profil ${carId} indisponible`));
+    return this.#enqueue(async () => {
+      for (const packet of encodeProfile(values)) {
+        await characteristic.writeValueWithResponse(packet);
+      }
+    });
+  }
+
+  // GATT allows one operation at a time: every write goes through this queue.
+  #enqueue(task) {
+    const run = this.#queue.then(task);
+    this.#queue = run.catch(() => {});
+    return run;
+  }
+
+  async #collectCharacteristics(services) {
+    const map = new Map();
+    for (const service of services) {
+      try {
+        for (const characteristic of await service.getCharacteristics()) {
+          map.set(characteristic.uuid, characteristic);
+        }
+      } catch (error) {
+        log(`Service ${service.uuid} illisible : ${error.message}`, 'error');
+      }
+    }
+    return map;
+  }
+
+  async #readPowered() {
+    try {
+      const state = (await this.#command.readValue()).getUint8(0);
+      return state >= 2 && state <= 4;
+    } catch {
+      return false;
+    }
+  }
+
+  #emit(type, detail) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// UI: one card per car
+// ---------------------------------------------------------------------------
+
+const SLIDER_FORMAT = {
+  power: (v) => `${v} %`,
+  brake: (v) => String(v),
+  deadzone: (v) => String(v),
+  start: (v) => `${v} %`,
+  max: (v) => `${v} %`,
+  curve: (v) => Number(v).toFixed(2),
+};
+const PROFILE_KEYS = ['deadzone', 'start', 'max', 'curve'];
+
+class CarCard {
+  constructor({ carId, settings, onCommandChange, onProfileChange, onSend, onCopy }) {
+    this.carId = carId;
+    this.settings = settings;
+    this.live = null;
+    this.callbacks = { onCommandChange, onProfileChange };
+
+    const root = document.getElementById('car-template').content.firstElementChild.cloneNode(true);
+    const color = CAR_COLORS[carId - 1];
+    root.style.setProperty('--car', color.css);
+    root.querySelector('.name').textContent = `${carId} · ${color.name}`;
+
+    this.el = {
+      root,
+      version: root.querySelector('.version'),
+      trigger: root.querySelector('.trigger'),
+      bar: root.querySelector('.bar div'),
+      brake: root.querySelector('.tag.brake'),
+      lane: root.querySelector('.tag.lane'),
+      canvas: root.querySelector('canvas'),
+      preset: root.querySelector('.preset'),
+      send: root.querySelector('.send'),
+      sliders: [...root.querySelectorAll('input[type="range"]')],
+    };
+
+    this.#buildPresetSelect();
+    this.#bindSliders();
+    this.#bindDrawing();
+    this.el.send.addEventListener('click', () => onSend(this));
+    root.querySelector('.copy').addEventListener('click', () => onCopy(this));
+
+    this.refresh();
+  }
+
+  setConnected(connected) {
+    this.el.send.disabled = !connected;
+  }
+
+  setLive(live) {
+    this.live = live;
+    this.el.trigger.textContent = `gâchette ${String(live.trigger).padStart(2, '0')}/${TRIGGER_MAX}`;
+    this.el.bar.style.width = `${(live.trigger / TRIGGER_MAX) * 100}%`;
+    this.el.brake.classList.toggle('on', live.brake);
+    this.el.lane.classList.toggle('on', live.lane);
+    this.el.version.textContent = live.controllerVersion ? `manette v${live.controllerVersion}` : 'pas de manette';
+    this.draw();
+  }
+
+  /** Replaces the profile settings (preset or copy from another car). */
+  applyProfile({ deadzone, start, max, curve, preset, values }) {
+    Object.assign(this.settings, { deadzone, start, max, curve, preset, values: [...values] });
+    this.refresh();
+    this.callbacks.onProfileChange(this);
+  }
+
+  refresh() {
+    for (const slider of this.el.sliders) {
+      const key = slider.dataset.key;
+      slider.value = this.settings[key];
+      slider.nextElementSibling.textContent = SLIDER_FORMAT[key](this.settings[key]);
+    }
+    this.el.preset.value = this.settings.preset;
+    this.draw();
+  }
+
+  draw() {
+    const { canvas } = this.el;
+    const ctx = canvas.getContext('2d');
+    const { width: w, height: h } = canvas;
+    const pad = 12;
+    const x = (i) => pad + (i / (PROFILE_LENGTH - 1)) * (w - 2 * pad);
+    const y = (v) => h - pad - (v / 255) * (h - 2 * pad);
+    const color = getComputedStyle(this.el.root).getPropertyValue('--car');
+
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.strokeStyle = '#2e3542';
+    ctx.lineWidth = 1;
+    for (let k = 0; k <= 4; k++) {
+      ctx.beginPath();
+      ctx.moveTo(pad, y((255 * k) / 4));
+      ctx.lineTo(w - pad, y((255 * k) / 4));
+      ctx.stroke();
+    }
+
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    this.settings.values.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
+    ctx.stroke();
+
+    // The powerbase caps the curve with the power setting.
+    if (this.settings.power < 100) {
+      const cap = y((this.settings.power / 100) * 255);
+      ctx.strokeStyle = '#ff5c5c';
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(pad, cap);
+      ctx.lineTo(w - pad, cap);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (this.live) {
+      const i = this.live.trigger;
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(x(i), y(this.settings.values[i]), 7, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+  }
+
+  #buildPresetSelect() {
+    const options = Object.entries(PRESETS).map(([key, preset]) => new Option(preset.label, key));
+    options.push(new Option('Personnalisé', CUSTOM_PRESET));
+    this.el.preset.append(...options);
+    this.el.preset.addEventListener('change', () => {
+      const preset = PRESETS[this.el.preset.value];
+      if (!preset) return;
+      this.applyProfile({ ...preset, preset: this.el.preset.value, values: buildProfile(preset) });
+    });
+  }
+
+  #bindSliders() {
+    for (const slider of this.el.sliders) {
+      slider.addEventListener('input', () => {
+        const key = slider.dataset.key;
+        this.settings[key] = Number(slider.value);
+        slider.nextElementSibling.textContent = SLIDER_FORMAT[key](this.settings[key]);
+
+        if (PROFILE_KEYS.includes(key)) {
+          this.settings.values = buildProfile(this.settings);
+          this.settings.preset = CUSTOM_PRESET;
+          this.el.preset.value = CUSTOM_PRESET;
+          this.callbacks.onProfileChange(this);
+        } else {
+          this.callbacks.onCommandChange(this);
+        }
+        this.draw();
+      });
+    }
+  }
+
+  // Draw the curve with a finger or the mouse.
+  #bindDrawing() {
+    const { canvas } = this.el;
+    let last = null;
+
+    const pointAt = (event) => {
+      const rect = canvas.getBoundingClientRect();
+      const i = Math.round(((event.clientX - rect.left) / rect.width) * (PROFILE_LENGTH - 1));
+      const v = Math.round((1 - (event.clientY - rect.top) / rect.height) * 255);
+      return { i: clamp(i, 0, PROFILE_LENGTH - 1), v: clamp(v, 0, 255) };
+    };
+
+    const paint = (event) => {
+      const point = pointAt(event);
+      const from = last ?? point;
+      const steps = Math.max(1, Math.abs(point.i - from.i));
+      for (let s = 0; s <= steps; s++) {
+        const i = Math.round(from.i + ((point.i - from.i) * s) / steps);
+        this.settings.values[i] = Math.round(from.v + ((point.v - from.v) * s) / steps);
+      }
+      last = point;
+      this.draw();
+    };
+
+    canvas.addEventListener('pointerdown', (event) => {
+      canvas.setPointerCapture(event.pointerId);
+      last = null;
+      paint(event);
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (canvas.hasPointerCapture(event.pointerId)) paint(event);
+    });
+    canvas.addEventListener('pointerup', () => {
+      last = null;
+      this.settings.preset = CUSTOM_PRESET;
+      this.el.preset.value = CUSTOM_PRESET;
+      this.callbacks.onProfileChange(this);
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// App
+// ---------------------------------------------------------------------------
+
+function main() {
+  const settings = loadSettings();
+  const powerbase = new Powerbase();
+  let trackPowered = false;
+
+  const ui = {
+    status: document.getElementById('status'),
+    connect: document.getElementById('btn-connect'),
+    powerOn: document.getElementById('btn-power-on'),
+    powerOff: document.getElementById('btn-power-off'),
+    sendAll: document.getElementById('btn-send-all'),
+  };
+
+  const commandPacket = () =>
+    encodeCommand(trackPowered ? CommandState.RACING : CommandState.NO_POWER, settings);
+
+  const sendCommand = () => {
+    if (!powerbase.connected) return Promise.resolve();
+    return powerbase.sendCommand(commandPacket).catch((error) => log(`Commande : ${error.message}`, 'error'));
+  };
+
+  const sendProfile = async (card) => {
+    try {
+      await powerbase.sendProfile(card.carId, card.settings.values);
+      log(`Profil ${card.carId} envoyé`, 'ok');
+    } catch (error) {
+      log(`Profil ${card.carId} : ${error.message}`, 'error');
+    }
+  };
+
+  const cards = settings.map(
+    (carSettings, i) =>
+      new CarCard({
+        carId: i + 1,
+        settings: carSettings,
+        onCommandChange: () => {
+          saveSettings(settings);
+          sendCommand();
+        },
+        onProfileChange: () => saveSettings(settings),
+        onSend: sendProfile,
+        onCopy: (source) => {
+          for (const card of cards) if (card !== source) card.applyProfile(source.settings);
+          log(`Profil ${source.carId} copié vers toutes les voitures`);
+        },
+      }),
+  );
+  document.getElementById('cars').append(...cards.map((card) => card.el.root));
+
+  const setConnected = (connected, label) => {
+    ui.status.textContent = label;
+    ui.status.classList.toggle('on', connected);
+    ui.connect.textContent = connected ? 'Déconnecter' : 'Connecter';
+    for (const button of [ui.powerOn, ui.powerOff, ui.sendAll]) button.disabled = !connected;
+    for (const card of cards) card.setConnected(connected);
+  };
+
+  const setTrackPower = async (on) => {
+    trackPowered = on;
+    await sendCommand();
+    log(on ? 'Courant ON' : 'Courant OFF', 'ok');
+  };
+
+  // Throttle notifications arrive many times per second: render once per frame.
+  let pendingThrottle = null;
+  powerbase.addEventListener('throttle', ({ detail }) => {
+    if (!pendingThrottle) {
+      requestAnimationFrame(() => {
+        pendingThrottle.cars.forEach((live, i) => cards[i].setLive(live));
+        pendingThrottle = null;
+      });
+    }
+    pendingThrottle = detail;
+  });
+
+  powerbase.addEventListener('disconnect', () => {
+    setConnected(false, 'Déconnecté');
+    log('Powerbase déconnectée', 'error');
+  });
+
+  ui.connect.addEventListener('click', async () => {
+    if (powerbase.connected) {
+      powerbase.disconnect();
+      return;
+    }
+    try {
+      ui.status.textContent = 'Connexion…';
+      const { name, powered } = await powerbase.connect();
+      trackPowered = powered;
+      setConnected(true, `Connecté : ${name ?? 'powerbase'}`);
+      log(`Connecté à ${name ?? 'la powerbase'} (courant ${powered ? 'ON' : 'OFF'})`, 'ok');
+    } catch (error) {
+      setConnected(false, 'Déconnecté');
+      log(`Connexion : ${error.message}`, 'error');
+    }
+  });
+
+  ui.powerOn.addEventListener('click', () => setTrackPower(true));
+  ui.powerOff.addEventListener('click', () => setTrackPower(false));
+  ui.sendAll.addEventListener('click', async () => {
+    for (const card of cards) await sendProfile(card);
+  });
+
+  setConnected(false, 'Déconnecté');
+  if (!navigator.bluetooth) {
+    document.getElementById('unsupported').style.display = 'block';
+    ui.connect.disabled = true;
+  }
+}
+
+main();

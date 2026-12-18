@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111418">
+  <title>ARC Pro Tuner</title>
+  <style>
+    :root {
+      --bg: #111418;
+      --panel: #1a1f26;
+      --panel-2: #222832;
+      --line: #2e3542;
+      --text: #e8ebf0;
+      --muted: #8a93a3;
+      --accent: #4c9aff;
+      --ok: #3ecf8e;
+      --warn: #ffb547;
+      --err: #ff5c5c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      position: sticky; top: 0; z-index: 2;
+      display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+      padding: 10px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+    header h1 { font-size: 16px; margin: 0 12px 0 0; }
+    #status { color: var(--muted); margin-right: auto; }
+    #status.on { color: var(--ok); }
+    button, select, input[type="number"] {
+      font: inherit; color: var(--text);
+      background: var(--panel-2);
+      border: 1px solid var(--line); border-radius: 6px;
+      padding: 6px 10px;
+    }
+    button { cursor: pointer; }
+    button:hover:not(:disabled) { border-color: var(--accent); }
+    button:disabled { opacity: .45; cursor: default; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.danger { border-color: var(--err); color: var(--err); }
+    main {
+      display: grid; gap: 12px; padding: 12px 16px;
+      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    }
+    .car {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-top: 4px solid var(--car);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .car h2 { display: flex; align-items: center; gap: 8px; font-size: 15px; margin: 0 0 8px; }
+    .car h2 .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--car); border: 1px solid #0006; }
+    .car h2 .version { margin-left: auto; font-size: 12px; color: var(--muted); font-weight: normal; }
+    .live { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+    .live .bar { flex: 1; height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
+    .live .bar div { height: 100%; width: 0; background: var(--car); transition: width 60ms linear; }
+    .live .tag { padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line); }
+    .live .tag.on { background: var(--warn); color: #000; border-color: var(--warn); }
+    canvas { display: block; width: 100%; aspect-ratio: 2 / 1; background: var(--panel-2); border-radius: 6px; touch-action: none; cursor: crosshair; }
+    .row { display: grid; grid-template-columns: 90px 1fr 52px; align-items: center; gap: 8px; margin-top: 6px; }
+    .row label { color: var(--muted); }
+    .row output { text-align: right; font-variant-numeric: tabular-nums; }
+    input[type="range"] { width: 100%; accent-color: var(--car, var(--accent)); }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .actions select { flex: 1; }
+    details { margin: 0 16px 16px; }
+    summary { cursor: pointer; color: var(--muted); }
+    #log {
+      max-height: 200px; overflow: auto; margin: 8px 0 0;
+      padding: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+      font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
+    }
+    #log .err { color: var(--err); }
+    #log .ok { color: var(--ok); }
+    #unsupported { display: none; margin: 12px 16px 0; padding: 10px 12px; border: 1px solid var(--err); border-radius: 6px; color: var(--err); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ARC Pro Tuner</h1>
+    <span id="status">Déconnecté</span>
+    <button id="btn-connect" class="primary">Connecter</button>
+    <button id="btn-power-on" disabled>Courant ON</button>
+    <button id="btn-power-off" class="danger" disabled>Courant OFF</button>
+    <button id="btn-send-all" disabled>Envoyer les 6 profils</button>
+  </header>
+
+  <p id="unsupported">
+    Ce navigateur ne gère pas le Web Bluetooth. Utilise Chrome ou Edge (ordi ou Android),
+    ou Bluefy sur iPhone, et ouvre la page en https ou sur localhost.
+  </p>
+
+  <main id="cars"></main>
+
+  <details open>
+    <summary>Journal</summary>
+    <div id="log"></div>
+  </details>
+
+  <template id="car-template">
+    <section class="car">
+      <h2><span class="dot"></span><span class="name"></span><span class="version"></span></h2>
+      <div class="live">
+        <span class="trigger">gâchette --/63</span>
+        <div class="bar"><div></div></div>
+        <span class="tag brake">frein</span>
+        <span class="tag lane">voie</span>
+      </div>
+      <canvas width="600" height="300"></canvas>
+      <div class="row"><label>Puissance</label><input type="range" data-key="power" min="0" max="100" step="1"><output></output></div>
+      <div class="row"><label>Frein</label><input type="range" data-key="brake" min="0" max="255" step="1"><output></output></div>
+      <div class="row"><label>Zone morte</label><input type="range" data-key="deadzone" min="0" max="20" step="1"><output></output></div>
+      <div class="row"><label>Départ</label><input type="range" data-key="start" min="0" max="60" step="1"><output></output></div>
+      <div class="row"><label>Max</label><input type="range" data-key="max" min="10" max="100" step="1"><output></output></div>
+      <div class="row"><label>Courbe</label><input type="range" data-key="curve" min="0.3" max="3" step="0.05"><output></output></div>
+      <div class="actions">
+        <select class="preset"></select>
+        <button class="send">Envoyer le profil</button>
+        <button class="copy">Copier vers toutes</button>
+      </div>
+    </section>
+  </template>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
