@@ -431,6 +431,7 @@ class CarCard {
     this.#bindDrawing();
     this.el.send.addEventListener('click', () => onSend(this));
     root.querySelector('.copy').addEventListener('click', () => onCopy(this));
+    root.querySelector('.reset').addEventListener('click', () => this.resetProfile());
     root.querySelector('.save-preset').addEventListener('click', () => onSavePreset(this));
     this.el.deletePreset.addEventListener('click', () => onDeletePreset(this.settings.preset.slice(USER_PRESET_PREFIX.length)));
 
@@ -450,6 +451,11 @@ class CarCard {
       : 'manette absente';
     this.el.version.textContent = present ? `manette v${live.controllerVersion}` : '—';
     this.draw();
+  }
+
+  /** Back to the factory linear curve. Power and brake are left as they are. */
+  resetProfile() {
+    this.applyProfile({ ...PRESETS.linear, preset: 'linear', values: buildProfile(PRESETS.linear) });
   }
 
   /** Replaces the profile settings (preset or copy from another car). */
