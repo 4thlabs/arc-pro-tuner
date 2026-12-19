@@ -11,6 +11,7 @@ const UUID = {
   service: ble(0x3b08),
   throttle: ble(0x3b09),
   command: ble(0x3b0a),
+  slot: ble(0x3b0b),
   profile: (carId) => ble(0xff00 + carId), // FF01..FF06
 };
 
@@ -23,6 +24,8 @@ const TRIGGER_MAX = 63;
 const PROFILE_LENGTH = 64;
 const PROFILE_CHUNK = 16;
 const PACKET_LENGTH = 20;
+const TICKS_PER_SECOND = 100; // powerbase timestamps are in hundredths of a second
+const LAP_HISTORY = 5;
 
 const CommandState = {
   NO_POWER: 0,
@@ -115,6 +118,59 @@ function decodeThrottle(view) {
     cars,
   };
 }
+
+/** 18-byte Slot notification: a car crossed the finish line or the pit lane sensor. */
+function decodeSlot(view) {
+  return {
+    sequence: view.getUint8(0),
+    carId: view.getUint8(1),
+    finish: [view.getUint32(2, true), view.getUint32(6, true)],
+    pit: [view.getUint32(10, true), view.getUint32(14, true)],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Lap timing
+// ---------------------------------------------------------------------------
+
+/**
+ * Lap times of one car. Slot gives the time of the last pass on each lane:
+ * a lap is the gap between two successive passes, whatever the lane.
+ */
+class LapTimer {
+  #lastPass = null;
+  laps = [];
+
+  get best() {
+    return this.laps.length ? Math.min(...this.laps) : null;
+  }
+
+  /** New pass from a Slot packet. Returns { lane, lap } (lap null if unknown), or null if nothing changed. */
+  pass(finish) {
+    const time = Math.max(...finish);
+    if (!time || time === this.#lastPass) return null;
+    const lane = finish[0] === time ? 1 : 2;
+    const previous = this.#lastPass;
+    this.#lastPass = time;
+    // First pass seen, or the powerbase clock restarted: no previous pass to measure from.
+    if (previous === null || time < previous) return { lane, lap: null };
+    const lap = time - previous;
+    this.laps.push(lap);
+    return { lane, lap };
+  }
+
+  /** Forget the last pass, so the next one starts a new lap (after a reconnection). */
+  restart() {
+    this.#lastPass = null;
+  }
+
+  clear() {
+    this.restart();
+    this.laps = [];
+  }
+}
+
+const formatLap = (ticks) => (ticks === null ? '—' : `${(ticks / TICKS_PER_SECOND).toFixed(2)} s`);
 
 // ---------------------------------------------------------------------------
 // Throttle profile math
@@ -339,6 +395,20 @@ class Powerbase extends EventTarget {
       );
       await throttle.startNotifications();
     }
+
+    const slot = characteristics.get(UUID.slot);
+    if (!slot) {
+      log('Caractéristique Slot (3B0B) introuvable : pas de chrono', 'error');
+      return;
+    }
+    slot.addEventListener('characteristicvaluechanged', (event) =>
+      this.#emit('slot', decodeSlot(event.target.value)),
+    );
+    try {
+      await slot.startNotifications();
+    } catch (error) {
+      log(`Chrono indisponible : ${error.message}`, 'error');
+    }
   }
 
   // GATT allows one operation at a time: every write goes through this queue.
@@ -405,6 +475,7 @@ class CarCard {
     this.carId = carId;
     this.settings = settings;
     this.live = null;
+    this.timer = new LapTimer();
     this.getUserPresets = getUserPresets;
     this.callbacks = { onCommandChange, onProfileChange };
 
@@ -419,6 +490,10 @@ class CarCard {
       version: root.querySelector('.version'),
       bar: root.querySelector('.live i'),
       flags: root.querySelector('.flags'),
+      lapCount: root.querySelector('.lap-count'),
+      lapLast: root.querySelector('.lap-last'),
+      lapBest: root.querySelector('.lap-best'),
+      lapList: root.querySelector('.lap-list'),
       canvas: root.querySelector('canvas'),
       preset: root.querySelector('.preset'),
       send: root.querySelector('.send'),
@@ -436,6 +511,7 @@ class CarCard {
     this.el.deletePreset.addEventListener('click', () => onDeletePreset(this.settings.preset.slice(USER_PRESET_PREFIX.length)));
 
     this.refresh();
+    this.renderLaps();
   }
 
   setConnected(connected) {
@@ -451,6 +527,37 @@ class CarCard {
       : 'manette absente';
     this.el.version.textContent = present ? `manette v${live.controllerVersion}` : '—';
     this.draw();
+  }
+
+  /** Records a pass from a Slot packet. Returns the pass, or null if nothing changed. */
+  addPass(finish) {
+    const pass = this.timer.pass(finish);
+    if (pass) this.renderLaps();
+    return pass;
+  }
+
+  clearLaps() {
+    this.timer.clear();
+    this.renderLaps();
+  }
+
+  renderLaps() {
+    const { laps, best } = this.timer;
+    this.el.lapCount.textContent = `${laps.length} tour${laps.length > 1 ? 's' : ''}`;
+    this.el.lapLast.textContent = formatLap(laps.at(-1) ?? null);
+    this.el.lapBest.textContent = formatLap(best);
+    this.el.lapList.replaceChildren(
+      ...laps
+        .map((lap, i) => ({ lap, number: i + 1 }))
+        .slice(-LAP_HISTORY)
+        .reverse()
+        .map(({ lap, number }) => {
+          const item = document.createElement('li');
+          item.textContent = `${number}. ${formatLap(lap)}`;
+          item.classList.toggle('best', lap === best);
+          return item;
+        }),
+    );
   }
 
   /** Back to the factory linear curve. Power and brake are left as they are. */
@@ -651,6 +758,7 @@ function main() {
     powerOn: document.getElementById('btn-power-on'),
     powerOff: document.getElementById('btn-power-off'),
     sendAll: document.getElementById('btn-send-all'),
+    clearLaps: document.getElementById('btn-clear-laps'),
     exportFile: document.getElementById('btn-export'),
     importFile: document.getElementById('btn-import'),
     importInput: document.getElementById('import-file'),
@@ -772,7 +880,15 @@ function main() {
     pendingThrottle = detail;
   });
 
+  powerbase.addEventListener('slot', ({ detail }) => {
+    const card = cards[detail.carId - 1];
+    if (!card) return;
+    const pass = card.addPass(detail.finish);
+    if (pass?.lap) log(`Voiture ${detail.carId} : ${formatLap(pass.lap)} (voie ${pass.lane})`);
+  });
+
   powerbase.addEventListener('disconnect', () => {
+    for (const card of cards) card.timer.restart();
     setConnected(false, 'Déconnecté');
     log('Powerbase déconnectée', 'error');
   });
@@ -799,6 +915,10 @@ function main() {
     const [file] = ui.importInput.files;
     ui.importInput.value = '';
     if (file) importSettings(file);
+  });
+  ui.clearLaps.addEventListener('click', () => {
+    for (const card of cards) card.clearLaps();
+    log('Chronos remis à zéro');
   });
   ui.sendAll.addEventListener('click', async () => {
     for (const card of cards) await sendProfile(card);
