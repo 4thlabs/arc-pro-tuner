@@ -1,0 +1,287 @@
+import { CAR_COUNT } from "#libs/powerbase";
+import { Store } from "#libs/store";
+import type { EventLog } from "#modules/common/api/event-log.ts";
+
+export type RaceMode = "laps" | "time";
+
+export type RaceConfig = {
+  mode: RaceMode;
+  /** The laps of a race in laps. */
+  laps: number;
+  /** The minutes of a race against the clock. */
+  minutes: number;
+  /** Car 1..6 takes part. */
+  cars: readonly boolean[];
+};
+
+/**
+ * - `setup`: the race is being set.
+ * - `countdown`: the lights come on, the track has no power.
+ * - `racing`: green.
+ * - `yellow`: yellow flag, no power, the clock stops.
+ * - `finishing`: the leader finished, or the time is up: each car finishes on its next pass.
+ * - `finished`: every car finished, or the race was stopped.
+ */
+export type RacePhase = "setup" | "countdown" | "racing" | "yellow" | "finishing" | "finished";
+
+/** A car in the race: its passes on the line, in ticks, the first one the start of its lap 1. */
+export type RaceCar = { passes: readonly number[]; finished: boolean };
+
+/** The start lights: `lit` of `total` are on. */
+export type Lights = { lit: number; total: number };
+
+export type RaceState = {
+  phase: RacePhase;
+  config: RaceConfig;
+  lights: Lights | null;
+  cars: readonly RaceCar[];
+  /** Car ids, in the order they finished. */
+  finishOrder: readonly number[];
+};
+
+/** What the race needs of the track. */
+export type RaceTrack = {
+  readonly connected: boolean;
+  readonly state: { readonly powered: boolean };
+  subscribe(listener: () => void): () => void;
+  setPower(on: boolean): Promise<void>;
+  setEnabled(enabled: readonly boolean[] | null): void;
+  onPass(listener: (pass: { carId: number; time: number }) => void): () => void;
+};
+
+/** The clock and the timers, which tests replace. */
+export type RaceTimers = {
+  now(): number;
+  setTimeout(run: () => void, ms: number): unknown;
+  clearTimeout(id: unknown): void;
+  random(): number;
+};
+
+const browserTimers: RaceTimers = {
+  now: () => performance.now(),
+  setTimeout: (run, ms) => setTimeout(run, ms),
+  clearTimeout: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
+  random: () => Math.random(),
+};
+
+const CONFIG_KEY = "arc-tuner/race/v1";
+const LIGHT_MS = 1000;
+/** At the start the lights stay on a random while, so that nobody can guess the green. */
+const START_HOLD_MS = { min: 500, max: 2500 };
+const START_LIGHTS = 5;
+const RESTART_LIGHTS = 3;
+
+export const RACE_LIMITS = { laps: { min: 1, max: 999 }, minutes: { min: 1, max: 120 } } as const;
+
+const sixOf = <T>(value: T): T[] => Array.from({ length: CAR_COUNT }, () => value);
+const newCars = (): RaceCar[] => sixOf({ passes: [], finished: false });
+
+/**
+ * A race: the lights, the power, the laps of each car and the finish. It drives the track's power, and gives power only
+ * to the cars that race and have not finished. One instance, created in `createPage`: a race goes on while another
+ * page is open.
+ */
+export class RaceController extends Store<RaceState> {
+  readonly #track: RaceTrack;
+  readonly #log: EventLog;
+  readonly #storage: Storage;
+  readonly #timers: RaceTimers;
+  #timer: unknown = null;
+  /** The phase that green brings back: racing, or finishing after a yellow flag. */
+  #resumeTo: "racing" | "finishing" = "racing";
+  /** The race clock, in ms, without the yellow flags: what ran before `#since`, and since when it runs. */
+  #elapsed = 0;
+  #since: number | null = null;
+
+  constructor(track: RaceTrack, log: EventLog, storage: Storage, timers: RaceTimers = browserTimers) {
+    super({ phase: "setup", config: loadConfig(storage), lights: null, cars: newCars(), finishOrder: [] });
+    this.#track = track;
+    this.#log = log;
+    this.#storage = storage;
+    this.#timers = timers;
+
+    track.onPass(({ carId, time }) => this.#onPass(carId, time));
+    // Power cut or connection lost during the race: a yellow flag, the clock stops.
+    track.subscribe(() => {
+      const running = this.state.phase === "racing" || this.state.phase === "finishing";
+      if (running && (!track.state.powered || !track.connected)) this.yellowFlag();
+    });
+  }
+
+  /** The race clock, in ms: it does not run during a yellow flag. */
+  elapsed(): number {
+    return this.#elapsed + (this.#since === null ? 0 : this.#timers.now() - this.#since);
+  }
+
+  setConfig(config: Partial<RaceConfig>) {
+    if (this.state.phase !== "setup") return;
+    const next = sanitizeConfig({ ...this.state.config, ...config });
+    this.#patch({ config: next });
+    this.#storage.setItem(CONFIG_KEY, JSON.stringify(next));
+  }
+
+  /** The lights, then green. The cars that do not race get no power. */
+  start() {
+    const { phase, config } = this.state;
+    if ((phase !== "setup" && phase !== "finished") || !config.cars.some(Boolean)) return;
+    this.#clearTimer();
+    this.#elapsed = 0;
+    this.#since = null;
+    this.#resumeTo = "racing";
+    this.#patch({ cars: newCars(), finishOrder: [] });
+    this.#track.setEnabled(config.cars);
+    void this.#track.setPower(false);
+    this.#log.add(config.mode === "laps" ? `Course en ${config.laps} tours` : `Course de ${config.minutes} min`, "ok");
+    this.#countdown(START_LIGHTS, START_HOLD_MS.min + this.#timers.random() * (START_HOLD_MS.max - START_HOLD_MS.min));
+  }
+
+  /** Yellow flag: no power, the clock stops. During the restart's lights, they start again. */
+  yellowFlag() {
+    const { phase } = this.state;
+    if (phase === "countdown" && this.#elapsed > 0) {
+      this.#clearTimer();
+      this.#patch({ phase: "yellow", lights: null });
+      return;
+    }
+    if (phase !== "racing" && phase !== "finishing") return;
+    this.#clearTimer();
+    this.#elapsed = this.elapsed();
+    this.#since = null;
+    this.#resumeTo = phase;
+    this.#patch({ phase: "yellow" });
+    void this.#track.setPower(false);
+    this.#log.add("Drapeau jaune", "error");
+  }
+
+  /** After a yellow flag: 3 lights, then green. */
+  resume() {
+    if (this.state.phase !== "yellow") return;
+    this.#countdown(RESTART_LIGHTS, LIGHT_MS);
+  }
+
+  /** Ends the race now: no power, the standings as they are. */
+  stop() {
+    const { phase } = this.state;
+    if (phase === "setup" || phase === "finished") return;
+    this.#finish("Course arrêtée");
+  }
+
+  /** Back to the setup. */
+  reset() {
+    if (this.state.phase !== "finished") this.stop();
+    this.#patch({ phase: "setup", lights: null, cars: newCars(), finishOrder: [] });
+    this.#elapsed = 0;
+  }
+
+  #countdown(total: number, holdMs: number) {
+    this.#clearTimer();
+    this.#patch({ phase: "countdown", lights: { lit: 0, total } });
+    const light = (lit: number) => {
+      this.#patch({ lights: { lit, total } });
+      this.#timer = this.#timers.setTimeout(() => (lit < total ? light(lit + 1) : this.#green()), lit < total ? LIGHT_MS : holdMs);
+    };
+    this.#timer = this.#timers.setTimeout(() => light(1), LIGHT_MS);
+  }
+
+  #green() {
+    this.#timer = null;
+    const first = this.#elapsed === 0;
+    this.#since = this.#timers.now();
+    this.#patch({ phase: this.#resumeTo, lights: null });
+    this.#track.setEnabled(this.#runningCars());
+    void this.#track.setPower(true);
+    this.#log.add(first ? "Départ !" : "Reprise", "ok");
+    this.#scheduleTimeUp();
+  }
+
+  #scheduleTimeUp() {
+    const { config, phase } = this.state;
+    if (config.mode !== "time" || phase !== "racing") return;
+    const left = config.minutes * 60_000 - this.elapsed();
+    this.#timer = this.#timers.setTimeout(() => this.#timeUp(), Math.max(0, left));
+  }
+
+  #timeUp() {
+    this.#timer = null;
+    if (this.state.phase !== "racing") return;
+    this.#patch({ phase: "finishing" });
+    this.#log.add("Temps écoulé : dernier tour", "ok");
+  }
+
+  #onPass(carId: number, time: number) {
+    const { phase, config, cars } = this.state;
+    const yellowFrom = phase === "yellow" ? this.#resumeTo : null;
+    const finishing = phase === "finishing" || yellowFrom === "finishing";
+    if (phase !== "racing" && !finishing && yellowFrom !== "racing") return;
+    const car = cars[carId - 1];
+    if (!car || !config.cars[carId - 1] || car.finished) return;
+    const last = car.passes.at(-1);
+    // The powerbase clock went back: this pass measures nothing.
+    if (last !== undefined && time <= last) return;
+
+    const passes = [...car.passes, time];
+    const leaderDone = config.mode === "laps" && passes.length - 1 >= config.laps;
+    const finished = finishing || leaderDone;
+    this.#patch({
+      cars: cars.map((c, i) => (i === carId - 1 ? { passes, finished } : c)),
+      ...(finished ? { finishOrder: [...this.state.finishOrder, carId] } : {}),
+    });
+    if (!finished) return;
+
+    this.#log.add(`Voiture ${carId} arrivée (${this.state.finishOrder.length}e)`, "ok");
+    if (phase === "racing") {
+      this.#clearTimer();
+      this.#patch({ phase: "finishing" });
+    } else if (phase === "yellow") {
+      this.#resumeTo = "finishing";
+    }
+    if (this.state.cars.every((c, i) => c.finished || !config.cars[i])) {
+      this.#finish("Course terminée");
+    } else {
+      this.#track.setEnabled(this.#runningCars());
+    }
+  }
+
+  #runningCars = () => this.state.cars.map((car, i) => Boolean(this.state.config.cars[i]) && !car.finished);
+
+  #finish(message: string) {
+    this.#clearTimer();
+    this.#elapsed = this.elapsed();
+    this.#since = null;
+    this.#patch({ phase: "finished", lights: null });
+    void this.#track.setPower(false);
+    this.#track.setEnabled(null);
+    this.#log.add(message, "ok");
+  }
+
+  #clearTimer() {
+    if (this.#timer !== null) this.#timers.clearTimeout(this.#timer);
+    this.#timer = null;
+  }
+
+  #patch(patch: Partial<RaceState>) {
+    this.setState({ ...this.state, ...patch });
+  }
+}
+
+
+const clampInt = (value: unknown, { min, max }: { min: number; max: number }, fallback: number) =>
+  Number.isFinite(Number(value)) ? Math.min(max, Math.max(min, Math.round(Number(value)))) : fallback;
+
+function sanitizeConfig(raw: Partial<Record<keyof RaceConfig, unknown>>): RaceConfig {
+  const cars = Array.isArray(raw.cars) ? raw.cars : [];
+  return {
+    mode: raw.mode === "time" ? "time" : "laps",
+    laps: clampInt(raw.laps, RACE_LIMITS.laps, 10),
+    minutes: clampInt(raw.minutes, RACE_LIMITS.minutes, 5),
+    cars: Array.from({ length: CAR_COUNT }, (_, i) => cars[i] === true),
+  };
+}
+
+function loadConfig(storage: Storage): RaceConfig {
+  try {
+    return sanitizeConfig(JSON.parse(storage.getItem(CONFIG_KEY) ?? "{}") ?? {});
+  } catch {
+    return sanitizeConfig({});
+  }
+}

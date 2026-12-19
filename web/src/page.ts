@@ -1,0 +1,36 @@
+import { QueryClient } from "@tanstack/react-query";
+import type { RouterHistory } from "@tanstack/react-router";
+import { Powerbase } from "#libs/powerbase";
+import { EventLog } from "#modules/common/api/event-log.ts";
+import { RaceController } from "#modules/race/api/race-controller.ts";
+import { TrackController } from "#modules/track/api/track-controller.ts";
+import { TuningStore } from "#modules/tuning/api/tuning-store.ts";
+import { createPageRouter } from "#router.ts";
+
+type PageOptions = {
+  /** The history the router reads and writes, the browser's unless given. */
+  history?: RouterHistory;
+  /** Where the settings are kept, the browser's localStorage unless given. */
+  storage?: Storage;
+  /** The connection to the powerbase, a real one unless given. */
+  powerbase?: Powerbase;
+};
+
+/**
+ * Creates, once, what the page is built on. The Bluetooth connection lives here, above the router: moving from one page
+ * to another keeps it.
+ */
+export function createPage({ history, storage = localStorage, powerbase = new Powerbase() }: PageOptions = {}) {
+  const queryClient = new QueryClient();
+  const log = new EventLog();
+  const track = new TrackController(powerbase, log);
+  const tuning = new TuningStore(storage);
+  const race = new RaceController(track, log, storage);
+
+  // The Command carries the power, the brake and the pace speed of the settings: sent again when they change.
+  track.setCars(tuning.drives());
+  tuning.subscribe(() => track.setCars(tuning.drives()));
+
+  const router = createPageRouter({ queryClient }, history);
+  return { queryClient, log, track, tuning, race, router };
+}

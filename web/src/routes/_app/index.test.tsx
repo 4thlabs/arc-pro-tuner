@@ -1,0 +1,112 @@
+import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppProviders } from "#app-providers.tsx";
+import { presetProfile } from "#modules/tuning/helpers/car-settings.ts";
+import { createPage } from "#page.ts";
+
+type Saved = Record<string, unknown>;
+
+/** The server's profiles, behind a fetch that answers the routes of `/api/profiles`. */
+function fakeServer(saved: Saved = {}) {
+  const requests: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init: RequestInit = {}) => {
+      const method = init.method ?? "GET";
+      requests.push(`${method} ${url}`);
+      const name = decodeURIComponent(url.replace("/api/profiles/", ""));
+      if (method === "GET") return Response.json(saved);
+      if (method === "PUT") saved[name] = JSON.parse(String(init.body));
+      if (method === "DELETE") delete saved[name];
+      return new Response(null, { status: 204 });
+    }),
+  );
+  return { saved, requests };
+}
+
+beforeEach(() => localStorage.clear());
+// Vitest runs without globals: Testing Library does not clean up by itself.
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+async function renderPage() {
+  const { router, ...services } = createPage({ history: createMemoryHistory({ initialEntries: ["/"] }) });
+  render(
+    <AppProviders {...services}>
+      <RouterProvider router={router} />
+    </AppProviders>,
+  );
+  await screen.findByText("Voiture 1 · rouge");
+  return services;
+}
+
+describe("the settings page", () => {
+  beforeEach(() => void fakeServer());
+
+  it("shows the 6 cars", async () => {
+    await renderPage();
+
+    for (const name of ["rouge", "verte", "bleue", "jaune", "orange", "blanche"]) {
+      expect(screen.getByText(new RegExp(`· ${name}$`))).toBeTruthy();
+    }
+  });
+
+  it("keeps a moved slider, and the curve becomes custom", async () => {
+    const { tuning } = await renderPage();
+    const sliders = document.querySelector(".card")?.querySelectorAll<HTMLInputElement>('input[type="range"]') ?? [];
+    // Puissance, Frein, Pace car, Zone morte, Départ, Max, Courbe
+    fireEvent.change(sliders[5] as HTMLInputElement, { target: { value: "60" } });
+
+    expect(tuning.state.cars[0]?.max).toBe(60);
+    expect(tuning.state.cars[0]?.preset).toBe("custom");
+    expect(localStorage.getItem("arc-tuner/settings/v1")).toContain('"max":60');
+  });
+
+  it("applies a preset from the list", async () => {
+    const { tuning } = await renderPage();
+    const select = document.querySelector<HTMLSelectElement>(".card select");
+    fireEvent.change(select as HTMLSelectElement, { target: { value: "beginner" } });
+
+    expect(tuning.state.cars[0]).toMatchObject({ preset: "beginner", max: 50, deadzone: 3 });
+  });
+
+  it("saves a profile on the server under the name typed in the card", async () => {
+    const server = fakeServer();
+    const { tuning } = await renderPage();
+    const card = document.querySelector(".card") as HTMLElement;
+
+    fireEvent.click(within(card).getByRole("button", { name: "Enregistrer le profil" }));
+    fireEvent.change(within(card).getByLabelText("Nom"), { target: { value: " Pluie/soir " } });
+    fireEvent.click(within(card).getByRole("button", { name: "OK" }));
+
+    await waitFor(() => expect(tuning.state.cars[0]?.preset).toBe("user:Pluie/soir"));
+    expect(server.requests).toContain("PUT /api/profiles/Pluie%2Fsoir");
+    expect(server.saved["Pluie/soir"]).toMatchObject({ max: 100 });
+    expect(within(card).getByRole("button", { name: "Supprimer « Pluie/soir »" })).toBeTruthy();
+  });
+
+  it("removes a profile once confirmed in the card", async () => {
+    const server = fakeServer({ Pluie: presetProfile("soft") });
+    localStorage.setItem("arc-tuner/settings/v1", JSON.stringify({ cars: Array(6).fill({ preset: "user:Pluie" }) }));
+    const { tuning } = await renderPage();
+    const card = document.querySelector(".card") as HTMLElement;
+
+    fireEvent.click(await within(card).findByRole("button", { name: "Supprimer « Pluie »" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Supprimer" }));
+
+    await waitFor(() => expect(server.saved).toEqual({}));
+    expect(tuning.state.cars[0]?.preset).toBe("custom");
+  });
+
+  it("sends the profiles of the first page to the server, once", async () => {
+    const server = fakeServer();
+    localStorage.setItem("arc-tuner/presets/v1", JSON.stringify({ Pluie: { max: 60 } }));
+    await renderPage();
+
+    await waitFor(() => expect(localStorage.getItem("arc-tuner/presets/v1")).toBeNull());
+    expect(server.saved.Pluie).toMatchObject({ max: 60 });
+  });
+});
