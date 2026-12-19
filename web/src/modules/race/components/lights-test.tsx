@@ -8,6 +8,7 @@ const TOTAL = 5;
 /** Runs the start lights alone, without a race nor a powerbase: to see them, and hear them. */
 export function LightsTest() {
   const [lights, setLights] = useState<{ lit: number; total: number } | null>(null);
+  const [greens, setGreens] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const stop = () => {
@@ -23,7 +24,11 @@ export function LightsTest() {
     const step = (lit: number) => {
       setLights({ lit, total: TOTAL });
       timer.current = setTimeout(
-        () => (lit < TOTAL ? step(lit + 1) : setLights(null)),
+        () => {
+          if (lit < TOTAL) return step(lit + 1);
+          setLights(null);
+          setGreens((count) => count + 1);
+        },
         lit < TOTAL ? LIGHT_MS : 500 + Math.random() * 2000,
       );
     };
@@ -38,6 +43,7 @@ export function LightsTest() {
       </button>
       <CountdownOverlay
         lights={lights}
+        greens={greens}
         onCancel={() => {
           stop();
           setLights(null);

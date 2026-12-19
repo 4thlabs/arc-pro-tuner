@@ -66,3 +66,26 @@ async fn a_bad_name_or_profile_is_refused() {
     }
     assert!(api.profiles().list().await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn an_unreadable_file_is_moved_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("profiles.json");
+    std::fs::write(&file, "").unwrap();
+
+    let api = common::spawn(&file).await;
+
+    assert!(api.profiles().list().await.unwrap().is_empty());
+    assert!(dir.path().join("profiles.json.bad").exists());
+    api.profiles().save("Pluie", &profile(60)).await.unwrap();
+    assert_eq!(
+        common::spawn(&file)
+            .await
+            .profiles()
+            .list()
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}

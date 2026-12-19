@@ -51,7 +51,7 @@ function RacePage() {
       {race.phase === "finished" && rows.length > 0 && <Podium rows={rows} />}
       <StandingsTable rows={rows} />
       <RaceControls />
-      <CountdownOverlay lights={race.lights} onCancel={() => controller.stop()} />
+      <CountdownOverlay lights={race.lights} greens={race.greens} onCancel={() => controller.stop()} />
     </main>
   );
 }

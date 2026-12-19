@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use arc_api::{PROFILE_LENGTH, PROFILE_NAME_MAX, Profile, ProfilesServer, SavedProfiles};
 use quoll::{Error, Response, Result};
+use tokio::io::AsyncWriteExt;
 use tokio::sync::Mutex;
 
 use crate::App;
@@ -17,11 +18,24 @@ pub struct ProfileStore {
 }
 
 impl ProfileStore {
-    /// Reads `path`; a file that is not there yet holds no profile.
+    /// Reads `path`; a file that is not there yet holds no profile. A file that is not valid JSON is moved aside, to
+    /// `profiles.json.bad`, and the store starts empty: the server still starts.
     pub async fn open(path: impl Into<PathBuf>) -> io::Result<Self> {
         let path = path.into();
         let profiles = match tokio::fs::read(&path).await {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(profiles) => profiles,
+                Err(error) => {
+                    let aside = path.with_extension("json.bad");
+                    tracing::warn!(
+                        "{} is not valid ({error}): moved to {}, no profile",
+                        path.display(),
+                        aside.display()
+                    );
+                    tokio::fs::rename(&path, &aside).await?;
+                    SavedProfiles::new()
+                }
+            },
             Err(error) if error.kind() == io::ErrorKind::NotFound => SavedProfiles::new(),
             Err(error) => return Err(error),
         };
@@ -31,15 +45,22 @@ impl ProfileStore {
         })
     }
 
-    /// The file is written beside, then renamed: a crash leaves the old file or the new one, never half of one.
+    /// The file is written beside and flushed to the disk, then renamed, and the rename flushed: a crash or a power
+    /// loss leaves the old file or the new one, never half of one.
     async fn write(&self, profiles: &SavedProfiles) -> io::Result<()> {
-        if let Some(dir) = self.path.parent() {
-            tokio::fs::create_dir_all(dir).await?;
-        }
+        let dir = match self.path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir.to_owned(),
+            _ => PathBuf::from("."),
+        };
+        tokio::fs::create_dir_all(&dir).await?;
         let json = serde_json::to_vec_pretty(profiles).map_err(io::Error::other)?;
         let temporary = self.path.with_extension("json.tmp");
-        tokio::fs::write(&temporary, json).await?;
-        tokio::fs::rename(&temporary, &self.path).await
+        let mut file = tokio::fs::File::create(&temporary).await?;
+        file.write_all(&json).await?;
+        file.sync_all().await?;
+        drop(file);
+        tokio::fs::rename(&temporary, &self.path).await?;
+        tokio::fs::File::open(&dir).await?.sync_all().await
     }
 }
 

@@ -7,15 +7,16 @@ import { useTuning } from "#modules/tuning/hooks/use-tuning.ts";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * Keeps the store's profiles those of the server. The first time, the profiles this browser kept before the server
- * did are sent to it, those it has not.
+ * Keeps the store's profiles those of the server. The profiles this browser kept before the server did are sent to it,
+ * those it has not; until they all are, they stay in the store beside the server's, so that no car loses its profile.
+ * A send that fails is tried again when the server's profiles change, or on the next visit.
  */
 export function useProfilesSync() {
   const tuning = useTuning();
   const log = useEventLog();
   const queryClient = useQueryClient();
   const { data, error } = useQuery(profilesQuery());
-  const moved = useRef(false);
+  const sending = useRef(false);
 
   useEffect(() => {
     if (error) log.add(`Profils enregistrés indisponibles : ${message(error)}`, "error");
@@ -23,20 +24,23 @@ export function useProfilesSync() {
 
   useEffect(() => {
     if (!data) return;
-    if (moved.current) return tuning.setPresets(data);
-    moved.current = true;
     const legacy = Object.entries(tuning.legacyPresets()).filter(([name]) => !Object.hasOwn(data, name));
-    // Given with the server's at once, so that a car using one keeps its name while they are sent.
     tuning.setPresets({ ...data, ...Object.fromEntries(legacy) });
     if (legacy.length === 0) return tuning.forgetLegacyPresets();
-    void Promise.all(legacy.map(([name, profile]) => saveProfile(name, profile))).then(
-      () => {
-        tuning.forgetLegacyPresets();
-        log.add(`${legacy.length} profil(s) de ce navigateur envoyé(s) au serveur`, "ok");
-        return queryClient.invalidateQueries({ queryKey: profilesQuery().queryKey });
-      },
-      (sent: unknown) => log.add(`Envoi des profils de ce navigateur impossible : ${message(sent)}`, "error"),
-    );
+    if (sending.current) return;
+    sending.current = true;
+    void Promise.all(legacy.map(([name, profile]) => saveProfile(name, profile)))
+      .then(
+        () => {
+          tuning.forgetLegacyPresets();
+          log.add(`${legacy.length} profil(s) de ce navigateur envoyé(s) au serveur`, "ok");
+          return queryClient.invalidateQueries({ queryKey: profilesQuery().queryKey });
+        },
+        (sent: unknown) => log.add(`Envoi des profils de ce navigateur impossible : ${message(sent)}`, "error"),
+      )
+      .finally(() => {
+        sending.current = false;
+      });
   }, [data, tuning, log, queryClient]);
 }
 

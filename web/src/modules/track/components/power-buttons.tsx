@@ -4,14 +4,15 @@ import { useTrack, useTrackState } from "#modules/track/hooks/use-track.ts";
 export function PowerButtons() {
   const track = useTrack();
   const connected = useTrackState((state) => state.status === "connected");
+  const lock = useTrackState((state) => state.powerLock);
 
   return (
     <>
       <button
         type="button"
         className="go"
-        disabled={!connected}
-        title="Allume la piste avec les puissances réglées"
+        disabled={!connected || lock !== null}
+        title={lock ?? "Allume la piste avec les puissances réglées"}
         onClick={() => void track.setPower(true)}
       >
         Courant ON

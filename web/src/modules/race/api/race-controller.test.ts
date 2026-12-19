@@ -7,6 +7,7 @@ import { RaceController, type RaceTimers, type RaceTrack } from "#modules/race/a
 class FakeTrack extends Store<{ powered: boolean }> implements RaceTrack {
   connected = true;
   enabled: readonly boolean[] | null = null;
+  powerLock: string | null = null;
   #passListeners: ((pass: { carId: number; time: number }) => void)[] = [];
 
   constructor() {
@@ -14,7 +15,13 @@ class FakeTrack extends Store<{ powered: boolean }> implements RaceTrack {
   }
 
   async setPower(on: boolean) {
+    if (on && this.powerLock !== null) return;
     this.setState({ powered: on });
+  }
+
+  lockPower(reason: string | null) {
+    this.powerLock = reason;
+    if (reason !== null) this.setState({ powered: false });
   }
 
   setEnabled(enabled: readonly boolean[] | null) {
@@ -137,6 +144,60 @@ describe("RaceController", () => {
     expect(track.state.powered).toBe(true);
     timers.advance(2000);
     expect(race.elapsed()).toBe(12_000);
+  });
+
+  it("keeps the power locked off during the lights and the yellow flags", () => {
+    race.start();
+    timers.advance(2000);
+    expect(track.powerLock).not.toBeNull();
+    void track.setPower(true);
+    expect(track.state.powered).toBe(false);
+
+    timers.advance(3500);
+    expect(track.powerLock).toBeNull();
+    race.yellowFlag();
+    expect(track.powerLock).not.toBeNull();
+    race.resume();
+    timers.advance(4000);
+    expect(track.powerLock).toBeNull();
+    expect(track.state.powered).toBe(true);
+  });
+
+  it("counts a green once, and not a cancel", () => {
+    race.start();
+    toGreen();
+    expect(race.state.greens).toBe(1);
+
+    race.yellowFlag();
+    race.resume();
+    timers.advance(3500);
+    race.stop();
+    expect(race.state.greens).toBe(1);
+  });
+
+  it("goes on counting the laps when the powerbase clock starts again from zero", () => {
+    race.setConfig({ laps: 5 });
+    race.start();
+    toGreen();
+    track.pass(1, 50_000);
+    timers.advance(6000);
+    track.pass(1, 50_600);
+    // The powerbase is switched off and on: its clock starts again.
+    timers.advance(7000);
+    track.pass(1, 300);
+    timers.advance(6000);
+    track.pass(1, 900);
+
+    expect(race.state.cars[0]?.passes).toEqual([50_000, 50_600, 51_300, 51_900]);
+  });
+
+  it("does not count the last pass told again after a reconnection", () => {
+    race.start();
+    toGreen();
+    track.pass(1, 1000);
+    track.pass(1, 1000);
+
+    expect(race.state.cars[0]?.passes).toEqual([1000]);
   });
 
   it("raises the yellow flag when the power is cut from elsewhere", () => {

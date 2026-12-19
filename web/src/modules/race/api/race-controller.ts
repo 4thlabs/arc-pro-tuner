@@ -1,4 +1,4 @@
-import { CAR_COUNT } from "#libs/powerbase";
+import { CAR_COUNT, TICKS_PER_SECOND } from "#libs/powerbase";
 import { Store } from "#libs/store";
 import type { EventLog } from "#modules/common/api/event-log.ts";
 
@@ -34,6 +34,8 @@ export type RaceState = {
   phase: RacePhase;
   config: RaceConfig;
   lights: Lights | null;
+  /** How many times the lights went green, the start and each restart: a new value is a green, not a cancel. */
+  greens: number;
   cars: readonly RaceCar[];
   /** Car ids, in the order they finished. */
   finishOrder: readonly number[];
@@ -45,6 +47,8 @@ export type RaceTrack = {
   readonly state: { readonly powered: boolean };
   subscribe(listener: () => void): () => void;
   setPower(on: boolean): Promise<void>;
+  /** Cuts the power and keeps it off, whoever asks, until called with null. */
+  lockPower(reason: string | null): void;
   setEnabled(enabled: readonly boolean[] | null): void;
   onPass(listener: (pass: { carId: number; time: number }) => void): () => void;
 };
@@ -92,9 +96,19 @@ export class RaceController extends Store<RaceState> {
   /** The race clock, in ms, without the yellow flags: what ran before `#since`, and since when it runs. */
   #elapsed = 0;
   #since: number | null = null;
+  /**
+   * The powerbase clock starts again from 0 when the powerbase does. The passes are kept on one timeline: after a
+   * restart, `#offset` puts the new clock's times after the old ones, by the time that went by.
+   */
+  #epoch = 0;
+  #offset = 0;
+  /** The last raw time of car 1..6 on the powerbase clock, and the epoch of that clock. */
+  #raw: ({ time: number; epoch: number } | null)[] = sixOf(null);
+  /** The latest pass on the timeline, in ticks, and when it came, on `timers.now()`. */
+  #latest: { time: number; at: number } | null = null;
 
   constructor(track: RaceTrack, log: EventLog, storage: Storage, timers: RaceTimers = browserTimers) {
-    super({ phase: "setup", config: loadConfig(storage), lights: null, cars: newCars(), finishOrder: [] });
+    super({ phase: "setup", config: loadConfig(storage), lights: null, greens: 0, cars: newCars(), finishOrder: [] });
     this.#track = track;
     this.#log = log;
     this.#storage = storage;
@@ -128,9 +142,12 @@ export class RaceController extends Store<RaceState> {
     this.#elapsed = 0;
     this.#since = null;
     this.#resumeTo = "racing";
+    this.#epoch = 0;
+    this.#offset = 0;
+    this.#raw = sixOf(null);
+    this.#latest = null;
     this.#patch({ cars: newCars(), finishOrder: [] });
     this.#track.setEnabled(config.cars);
-    void this.#track.setPower(false);
     this.#log.add(config.mode === "laps" ? `Course en ${config.laps} tours` : `Course de ${config.minutes} min`, "ok");
     this.#countdown(START_LIGHTS, START_HOLD_MS.min + this.#timers.random() * (START_HOLD_MS.max - START_HOLD_MS.min));
   }
@@ -140,6 +157,7 @@ export class RaceController extends Store<RaceState> {
     const { phase } = this.state;
     if (phase === "countdown" && this.#elapsed > 0) {
       this.#clearTimer();
+      this.#track.lockPower("Drapeau jaune");
       this.#patch({ phase: "yellow", lights: null });
       return;
     }
@@ -149,7 +167,7 @@ export class RaceController extends Store<RaceState> {
     this.#since = null;
     this.#resumeTo = phase;
     this.#patch({ phase: "yellow" });
-    void this.#track.setPower(false);
+    this.#track.lockPower("Drapeau jaune");
     this.#log.add("Drapeau jaune", "error");
   }
 
@@ -175,6 +193,7 @@ export class RaceController extends Store<RaceState> {
 
   #countdown(total: number, holdMs: number) {
     this.#clearTimer();
+    this.#track.lockPower("Départ en cours");
     this.#patch({ phase: "countdown", lights: { lit: 0, total } });
     const light = (lit: number) => {
       this.#patch({ lights: { lit, total } });
@@ -187,8 +206,9 @@ export class RaceController extends Store<RaceState> {
     this.#timer = null;
     const first = this.#elapsed === 0;
     this.#since = this.#timers.now();
-    this.#patch({ phase: this.#resumeTo, lights: null });
+    this.#patch({ phase: this.#resumeTo, lights: null, greens: this.state.greens + 1 });
     this.#track.setEnabled(this.#runningCars());
+    this.#track.lockPower(null);
     void this.#track.setPower(true);
     this.#log.add(first ? "Départ !" : "Reprise", "ok");
     this.#scheduleTimeUp();
@@ -208,16 +228,15 @@ export class RaceController extends Store<RaceState> {
     this.#log.add("Temps écoulé : dernier tour", "ok");
   }
 
-  #onPass(carId: number, time: number) {
+  #onPass(carId: number, raw: number) {
     const { phase, config, cars } = this.state;
     const yellowFrom = phase === "yellow" ? this.#resumeTo : null;
     const finishing = phase === "finishing" || yellowFrom === "finishing";
     if (phase !== "racing" && !finishing && yellowFrom !== "racing") return;
     const car = cars[carId - 1];
     if (!car || !config.cars[carId - 1] || car.finished) return;
-    const last = car.passes.at(-1);
-    // The powerbase clock went back: this pass measures nothing.
-    if (last !== undefined && time <= last) return;
+    const time = this.#timeline(carId, raw);
+    if (time === null) return;
 
     const passes = [...car.passes, time];
     const leaderDone = config.mode === "laps" && passes.length - 1 >= config.laps;
@@ -242,6 +261,26 @@ export class RaceController extends Store<RaceState> {
     }
   }
 
+  /** The time of a pass on the race's timeline, or null when it is the car's last pass told again. */
+  #timeline(carId: number, raw: number): number | null {
+    const seen = this.#raw[carId - 1];
+    if (seen?.epoch === this.#epoch) {
+      // After a reconnection the powerbase tells the last pass again.
+      if (raw === seen.time) return null;
+      // Earlier than this car's last pass on the same clock: the powerbase clock started again.
+      if (raw < seen.time && this.#latest) {
+        this.#epoch += 1;
+        const since = Math.round(((this.#timers.now() - this.#latest.at) * TICKS_PER_SECOND) / 1000);
+        this.#offset = this.#latest.time + Math.max(1, since) - raw;
+        this.#log.add("Horloge de la powerbase repartie de zéro : ce tour est estimé", "error");
+      }
+    }
+    this.#raw[carId - 1] = { time: raw, epoch: this.#epoch };
+    const time = raw + this.#offset;
+    if (!this.#latest || time > this.#latest.time) this.#latest = { time, at: this.#timers.now() };
+    return time;
+  }
+
   #runningCars = () => this.state.cars.map((car, i) => Boolean(this.state.config.cars[i]) && !car.finished);
 
   #finish(message: string) {
@@ -250,6 +289,7 @@ export class RaceController extends Store<RaceState> {
     this.#since = null;
     this.#patch({ phase: "finished", lights: null });
     void this.#track.setPower(false);
+    this.#track.lockPower(null);
     this.#track.setEnabled(null);
     this.#log.add(message, "ok");
   }

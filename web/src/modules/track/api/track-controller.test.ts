@@ -101,6 +101,34 @@ describe("TrackController", () => {
     expect(powerbase.commands.at(-1)?.slice(1, 4)).toEqual([63, 0x80 | 19, 63]);
   });
 
+  it("keeps the power off while it is locked", async () => {
+    track.lockPower("Drapeau jaune");
+    await track.setPower(true);
+    expect(track.state.powered).toBe(false);
+    expect(powerbase.commands.at(-1)?.[0]).toBe(0);
+
+    track.lockPower(null);
+    await track.setPower(true);
+    expect(powerbase.commands.at(-1)?.[0]).toBe(3);
+  });
+
+  it("sends its Command on a reconnection, the power off if it is locked", async () => {
+    track.setEnabled([true, false, true, true, true, true]);
+    powerbase.link = false;
+    powerbase.emit("disconnect", undefined);
+    track.lockPower("Drapeau jaune");
+    powerbase.commands = [];
+    powerbase.connect = async () => {
+      powerbase.link = true;
+      return { name: "Scalextric ARC", powered: true };
+    };
+
+    await track.connect();
+
+    expect(track.state.powered).toBe(false);
+    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([0, 63, 0]);
+  });
+
   it("tells each pass on the line, with its time", () => {
     const passes: unknown[] = [];
     track.onPass((pass) => passes.push(pass));

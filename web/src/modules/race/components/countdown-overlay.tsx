@@ -9,6 +9,8 @@ type Lights = { lit: number; total: number };
 type CountdownOverlayProps = {
   /** Lights on, or null when there is no countdown. */
   lights: Lights | null;
+  /** How many times the lights went green: a new value shows GO. Lights that go out with no new value were cancelled. */
+  greens: number;
   /** Called on "Annuler". */
   onCancel: () => void;
 };
@@ -16,16 +18,16 @@ type CountdownOverlayProps = {
 /**
  * The countdown over the whole screen: the gantry, a beep for each red light, then all green and "GO !" a moment.
  */
-export function CountdownOverlay({ lights, onCancel }: CountdownOverlayProps) {
-  const [previous, setPrevious] = useState(lights);
+export function CountdownOverlay({ lights, greens, onCancel }: CountdownOverlayProps) {
+  const [previous, setPrevious] = useState({ lights, greens });
   // The count of the countdown that led to GO: 5 pods at the start, 3 at a restart.
   const [go, setGo] = useState<number | null>(null);
 
   // Green is decided in the render where the lights go out, not in an effect after it: no frame without the gantry.
-  if (lights !== previous) {
-    setPrevious(lights);
-    if (lights) setGo(null);
-    else if (previous && previous.lit === previous.total) setGo(previous.total);
+  if (lights !== previous.lights || greens !== previous.greens) {
+    setPrevious({ lights, greens });
+    if (greens !== previous.greens) setGo(previous.lights?.total ?? 5);
+    else if (lights) setGo(null);
   }
 
   useEffect(() => {

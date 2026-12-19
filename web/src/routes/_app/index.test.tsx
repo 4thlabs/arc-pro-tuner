@@ -7,8 +7,8 @@ import { createPage } from "#page.ts";
 
 type Saved = Record<string, unknown>;
 
-/** The server's profiles, behind a fetch that answers the routes of `/api/profiles`. */
-function fakeServer(saved: Saved = {}) {
+/** The server's profiles, behind a fetch that answers the routes of `/api/profiles`; a PUT of `failing` answers 500. */
+function fakeServer(saved: Saved = {}, failing: readonly string[] = []) {
   const requests: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -16,7 +16,8 @@ function fakeServer(saved: Saved = {}) {
       const method = init.method ?? "GET";
       requests.push(`${method} ${url}`);
       const name = decodeURIComponent(url.replace("/api/profiles/", ""));
-      if (method === "GET") return Response.json(saved);
+      if (method === "GET") return Response.json({ ...saved });
+      if (method === "PUT" && failing.includes(name)) return Response.json({ title: "disk full" }, { status: 500 });
       if (method === "PUT") saved[name] = JSON.parse(String(init.body));
       if (method === "DELETE") delete saved[name];
       return new Response(null, { status: 204 });
@@ -108,5 +109,22 @@ describe("the settings page", () => {
 
     await waitFor(() => expect(localStorage.getItem("arc-tuner/presets/v1")).toBeNull());
     expect(server.saved.Pluie).toMatchObject({ max: 60 });
+  });
+
+  it("keeps a car's profile from this browser while the server refuses it", async () => {
+    const server = fakeServer({}, ["Pluie"]);
+    localStorage.setItem("arc-tuner/presets/v1", JSON.stringify({ Pluie: { max: 60 } }));
+    localStorage.setItem("arc-tuner/settings/v1", JSON.stringify({ cars: Array(6).fill({ preset: "user:Pluie" }) }));
+    const { tuning, queryClient } = await renderPage();
+    await waitFor(() => expect(server.requests).toContain("PUT /api/profiles/Pluie"));
+
+    // The server's profiles change: they come again, without "Pluie".
+    server.saved.Sec = presetProfile("soft");
+    await queryClient.invalidateQueries();
+
+    await waitFor(() => expect(Object.keys(tuning.state.presets)).toEqual(["Sec", "Pluie"]));
+    expect(tuning.state.cars[0]?.preset).toBe("user:Pluie");
+    expect(localStorage.getItem("arc-tuner/presets/v1")).not.toBeNull();
+    await waitFor(() => expect(server.requests.filter((r) => r === "PUT /api/profiles/Pluie")).toHaveLength(2));
   });
 });

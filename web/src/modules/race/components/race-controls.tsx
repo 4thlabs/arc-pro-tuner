@@ -18,10 +18,11 @@ export function RaceControls() {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       // A focused button or field takes its own space.
-      if (event.code !== "Space" || (event.target as HTMLElement | null)?.closest("button, input, select, textarea")) {
-        return;
-      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (event.code !== "Space" || target?.closest("button, input, select, textarea")) return;
       event.preventDefault();
+      // A held key repeats: only its first press counts, or it would flip the flag many times a second.
+      if (event.repeat) return;
       unlockAudio();
       if (race.state.phase === "yellow") race.resume();
       else race.yellowFlag();

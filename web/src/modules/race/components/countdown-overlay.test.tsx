@@ -7,18 +7,23 @@ afterEach(cleanup);
 describe("CountdownOverlay", () => {
   it("goes from 5 red lights straight to green, with no render without the gantry", () => {
     const seen: string[] = [];
-    const { rerender } = render(<CountdownOverlay lights={{ lit: 5, total: 5 }} onCancel={() => {}} />);
+    const { rerender } = render(<CountdownOverlay lights={{ lit: 5, total: 5 }} greens={0} onCancel={() => {}} />);
     seen.push(screen.getByRole("img").getAttribute("aria-label") ?? "");
-    rerender(<CountdownOverlay lights={null} onCancel={() => {}} />);
+    rerender(<CountdownOverlay lights={null} greens={1} onCancel={() => {}} />);
     seen.push(screen.getByRole("img").getAttribute("aria-label") ?? "");
 
     expect(seen).toEqual(["5 feux sur 5", "Feux verts : partez"]);
   });
 
-  it("shows nothing when the lights are cancelled before the last one", () => {
-    const { rerender, container } = render(<CountdownOverlay lights={{ lit: 2, total: 5 }} onCancel={() => {}} />);
-    rerender(<CountdownOverlay lights={null} onCancel={() => {}} />);
+  it("shows nothing when the lights are cancelled, even with all of them lit", () => {
+    for (const lit of [2, 5]) {
+      const { rerender, container } = render(
+        <CountdownOverlay lights={{ lit, total: 5 }} greens={0} onCancel={() => {}} />,
+      );
+      rerender(<CountdownOverlay lights={null} greens={0} onCancel={() => {}} />);
 
-    expect(container.innerHTML).toBe("");
+      expect(container.innerHTML).toBe("");
+      cleanup();
+    }
   });
 });

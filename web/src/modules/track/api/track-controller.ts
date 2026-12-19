@@ -23,6 +23,8 @@ export type TrackSnapshot = {
   deviceName: string | null;
   /** The track has power. */
   powered: boolean;
+  /** Why the power stays off whoever asks for it, as during a race's lights and yellow flags; null when it may go on. */
+  powerLock: string | null;
   /** Car 1..6 runs as a pace car. */
   pace: readonly boolean[];
   /** Controller of car 1..6, from the last Throttle notification; null before the first. */
@@ -55,6 +57,7 @@ export class TrackController extends Store<TrackSnapshot> {
       status: supported ? "disconnected" : "unsupported",
       deviceName: null,
       powered: false,
+      powerLock: null,
       pace: sixOf(false),
       live: sixOf(null),
       laps: sixOf([]),
@@ -76,8 +79,12 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#patch({ status: "connecting" });
     try {
       const { name, powered } = await this.#powerbase.connect();
-      this.#patch({ status: "connected", deviceName: name ?? "powerbase", powered });
-      this.#log.add(`Connecté à ${name ?? "la powerbase"} (courant ${powered ? "ON" : "OFF"})`, "ok");
+      // The powerbase kept the last Command that reached it: one sent while the link was down never did. The page's
+      // Command goes now, with the power as it was unless it is locked off.
+      const on = powered && this.state.powerLock === null;
+      this.#patch({ status: "connected", deviceName: name ?? "powerbase", powered: on });
+      this.#log.add(`Connecté à ${name ?? "la powerbase"} (courant ${on ? "ON" : "OFF"})`, "ok");
+      this.#send();
     } catch (error) {
       this.#patch({ status: "disconnected", deviceName: null });
       this.#log.add(`Connexion : ${messageOf(error)}`, "error");
@@ -93,6 +100,11 @@ export class TrackController extends Store<TrackSnapshot> {
    * again, so an old failure can never bring back an older state.
    */
   async setPower(on: boolean) {
+    const lock = this.state.powerLock;
+    if (on && lock !== null) {
+      this.#log.add(`Courant ON refusé : ${lock}`, "error");
+      return;
+    }
     this.#patch({ powered: on });
     try {
       await this.#sendCommand();
@@ -100,6 +112,13 @@ export class TrackController extends Store<TrackSnapshot> {
     } catch (error) {
       this.#log.add(`Courant ${on ? "ON" : "OFF"} non envoyé : ${messageOf(error)}`, "error");
     }
+  }
+
+  /** Cuts the power and keeps it off until called with null, `reason` telling why; null lets it go on again. */
+  lockPower(reason: string | null) {
+    if (reason === this.state.powerLock) return;
+    this.#patch({ powerLock: reason });
+    if (reason !== null) void this.setPower(false);
   }
 
   /** Turns car `carId`'s pace car on or off. */
