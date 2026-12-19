@@ -74,6 +74,13 @@
     .live { height: 6px; margin: 4px 0 2px; background: #0e1012; border-radius: 3px; overflow: hidden; }
     .live i { display: block; height: 100%; width: 0; background: var(--car); transition: width .05s; }
     .flags { min-height: 16px; font-size: 12px; color: var(--mute); }
+    .laps { display: flex; gap: 14px; margin: 6px 0 2px; font-size: 13px; color: var(--mute); }
+    .laps b { color: var(--text); font-variant-numeric: tabular-nums; }
+    .lap-list {
+      display: flex; flex-wrap: wrap; gap: 4px 12px; min-height: 16px; margin: 0 0 6px; padding: 0;
+      list-style: none; font-size: 12px; color: var(--mute); font-variant-numeric: tabular-nums;
+    }
+    .lap-list .best { color: var(--ok); }
     .hint { margin-top: 4px; font-size: 12px; color: var(--mute); }
     .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .btns button { padding: 6px 10px; font-size: 13px; }
@@ -100,6 +107,7 @@
     <button id="btn-power-on" class="go" disabled title="Allume la piste avec les puissances réglées">Courant ON</button>
     <button id="btn-power-off" class="danger" disabled title="Coupe le courant de la piste">Courant OFF</button>
     <button id="btn-send-all" disabled>Envoyer les 6 profils</button>
+    <button id="btn-clear-laps" title="Efface les temps au tour des 6 voitures">Chronos à zéro</button>
     <button id="btn-export" title="Télécharger les profils et réglages en JSON">Exporter</button>
     <button id="btn-import" title="Charger un fichier exporté">Importer</button>
     <input id="import-file" type="file" accept="application/json,.json" hidden>
@@ -118,6 +126,12 @@
       <h2><span class="name"></span><span class="version">—</span></h2>
       <div class="live"><i></i></div>
       <div class="flags">manette absente</div>
+      <div class="laps">
+        <span class="lap-count"></span>
+        <span>dernier <b class="lap-last"></b></span>
+        <span>meilleur <b class="lap-best"></b></span>
+      </div>
+      <ol class="lap-list"></ol>
       <div class="row"><label>Puissance</label><input type="range" data-key="power" min="0" max="100" step="1"><output></output></div>
       <div class="row"><label>Frein</label><input type="range" data-key="brake" min="0" max="255" step="1"><output></output></div>
       <canvas width="600" height="300"></canvas>

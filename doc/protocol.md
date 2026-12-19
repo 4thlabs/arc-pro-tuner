@@ -46,9 +46,9 @@ Toutes les valeurs multi-octets sont en **little-endian**. Les timestamps sont e
 | 11 | Flags : bit 0 mode digital, bits 2…7 double appui sur le changement de voie des voitures 1…6 |
 | 12 | Version du PIC |
 | 13 | Version de la powerbase |
-| 14…19 | Version de chaque manette (0 = absente) |
+| 14…19 | Version de chaque manette (255 = absente) |
 
-La couleur de la manette n'est pas transmise. Sur le circuit de Thomas, l'ordre est : 1 rouge, 2 vert, 3 bleu, 4 jaune, 5 orange, 6 blanc.
+La couleur de la manette n'est pas transmise. Sur le circuit de test, l'ordre est : 1 rouge, 2 vert, 3 bleu, 4 jaune, 5 orange, 6 blanc.
 
 ## Command (`3B0A`, write, 20 octets)
 
