@@ -24,6 +24,7 @@ const TRIGGER_MAX = 63;
 const PROFILE_LENGTH = 64;
 const PROFILE_CHUNK = 16;
 const PACKET_LENGTH = 20;
+const NO_CONTROLLER = 255; // controller version byte when no controller is plugged in
 const TICKS_PER_SECOND = 100; // powerbase timestamps are in hundredths of a second
 const LAP_HISTORY = 5;
 
@@ -107,6 +108,7 @@ function decodeThrottle(view) {
       brake: Boolean(byte & 0x40),
       lane: Boolean(byte & 0x80),
       controllerVersion: view.getUint8(14 + i),
+      present: view.getUint8(14 + i) !== NO_CONTROLLER,
     });
   }
   return {
@@ -520,7 +522,7 @@ class CarCard {
 
   setLive(live) {
     this.live = live;
-    const present = live.controllerVersion > 0;
+    const { present } = live;
     this.el.bar.style.width = `${(live.trigger / TRIGGER_MAX) * 100}%`;
     this.el.flags.textContent = present
       ? `gâchette ${live.trigger}/${TRIGGER_MAX}${live.brake ? ' · FREIN' : ''}${live.lane ? ' · VOIE' : ''}`
@@ -646,7 +648,7 @@ class CarCard {
     this.settings.values.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
     ctx.stroke();
 
-    if (this.live?.controllerVersion) {
+    if (this.live?.present) {
       const i = this.live.trigger;
       ctx.fillStyle = '#fff';
       ctx.beginPath();
