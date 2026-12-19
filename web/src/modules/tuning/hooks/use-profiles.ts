@@ -50,12 +50,14 @@ export function useSaveProfile() {
   const log = useEventLog();
   const queryClient = useQueryClient();
   return useMutation({
+    // The curve as it was sent: the car's may move before the server answers.
     mutationFn: async ({ carId, name }: { carId: number; name: string }) => {
       const profile = tuning.profileOf(carId);
       if (profile) await saveProfile(name, profile);
+      return profile;
     },
-    onSuccess: (_, { carId, name }) => {
-      tuning.savePreset(carId, name);
+    onSuccess: (profile, { carId, name }) => {
+      tuning.savePreset(carId, name, profile);
       log.add(`Profil « ${name} » enregistré`, "ok");
       return queryClient.invalidateQueries({ queryKey: profilesQuery().queryKey });
     },

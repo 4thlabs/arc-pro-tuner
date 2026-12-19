@@ -37,6 +37,16 @@ describe("TuningStore", () => {
     expect(tuning.state.cars[1]?.curve).toBe(2);
   });
 
+  it("saves the curve that was sent, and names the car after it only if its curve did not move since", () => {
+    const tuning = new TuningStore(localStorage);
+    const sent = tuning.profileOf(1);
+    tuning.setCurve(1, "max", 40);
+    tuning.savePreset(1, "Sec", sent);
+
+    expect(tuning.state.presets.Sec?.max).toBe(100);
+    expect(tuning.state.cars[0]).toMatchObject({ preset: "custom", max: 40 });
+  });
+
   it("says when saving would replace another curve", () => {
     const tuning = new TuningStore(localStorage);
     tuning.savePreset(1, "A");

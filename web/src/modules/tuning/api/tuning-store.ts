@@ -102,13 +102,17 @@ export class TuningStore extends Store<TuningState> {
   }
 
   /** Car `carId`'s curve, saved on the server under `name`: the car uses it from now on. */
-  savePreset(carId: number, name: string) {
+  savePreset(carId: number, name: string, profile: Profile | null = this.profileOf(carId)) {
     const car = this.state.cars[carId - 1];
-    if (!car) return;
-    const presets = { ...this.state.presets, [name]: sanitizeProfile(car) };
+    if (!car || !profile) return;
+    const presets = { ...this.state.presets, [name]: profile };
+    // The curve may have moved while the profile was sent: the car is named after it only if it is still that curve.
+    const same = JSON.stringify(sanitizeProfile(car)) === JSON.stringify(profile);
     this.#set({
       presets,
-      cars: this.state.cars.map((c, i) => (i === carId - 1 ? { ...c, preset: USER_PRESET_PREFIX + name } : c)),
+      cars: same
+        ? this.state.cars.map((c, i) => (i === carId - 1 ? { ...c, preset: USER_PRESET_PREFIX + name } : c))
+        : this.state.cars,
     });
   }
 

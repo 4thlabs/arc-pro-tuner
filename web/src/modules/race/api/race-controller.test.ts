@@ -4,24 +4,28 @@ import { EventLog } from "#modules/common/api/event-log.ts";
 import { RaceController, type RaceTimers, type RaceTrack } from "#modules/race/api/race-controller.ts";
 
 /** A track that records what the race asks of it. */
-class FakeTrack extends Store<{ powered: boolean }> implements RaceTrack {
+class FakeTrack extends Store<{ powered: boolean; powerLock: string | null }> implements RaceTrack {
   connected = true;
   enabled: readonly boolean[] | null = null;
-  powerLock: string | null = null;
   #passListeners: ((pass: { carId: number; time: number }) => void)[] = [];
 
   constructor() {
-    super({ powered: false });
+    super({ powered: false, powerLock: null });
   }
 
+  get powerLock() {
+    return this.state.powerLock;
+  }
+
+  // Each change is published, as the real track does: the race sees every step.
   async setPower(on: boolean) {
-    if (on && this.powerLock !== null) return;
-    this.setState({ powered: on });
+    if (on && this.state.powerLock !== null) return;
+    this.setState({ ...this.state, powered: on });
   }
 
   lockPower(reason: string | null) {
-    this.powerLock = reason;
-    if (reason !== null) this.setState({ powered: false });
+    this.setState({ ...this.state, powerLock: reason });
+    if (reason !== null) this.setState({ ...this.state, powered: false });
   }
 
   setEnabled(enabled: readonly boolean[] | null) {

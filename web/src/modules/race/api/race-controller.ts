@@ -214,10 +214,12 @@ export class RaceController extends Store<RaceState> {
     this.#timer = null;
     const first = this.#elapsed === 0;
     this.#since = this.#timers.now();
-    this.#patch({ phase: this.#resumeTo, lights: null, greens: this.state.greens + 1 });
+    // The track has power before the race says it runs: the race takes a running track without power for a cut, and
+    // would raise the yellow flag.
     this.#track.setEnabled(this.#runningCars());
     this.#track.lockPower(null);
     void this.#track.setPower(true);
+    this.#patch({ phase: this.#resumeTo, lights: null, greens: this.state.greens + 1 });
     this.#log.add(first ? "Départ !" : "Reprise", "ok");
     this.#scheduleTimeUp();
   }

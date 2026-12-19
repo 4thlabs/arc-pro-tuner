@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 import { useEventLog } from "#modules/common/hooks/use-event-log.ts";
 import { profilesQuery, saveProfile } from "#modules/tuning/api/profiles.ts";
@@ -11,6 +11,8 @@ export function TuningFileButtons() {
   const log = useEventLog();
   const queryClient = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
+  // Without the server's profiles, the file would hold none of them and look complete all the same.
+  const { isSuccess: profilesLoaded } = useQuery(profilesQuery());
 
   const exportFile = () => {
     const { cars, presets } = tuning.state;
@@ -36,7 +38,12 @@ export function TuningFileButtons() {
 
   return (
     <>
-      <button type="button" title="Télécharger les profils et réglages en JSON" onClick={exportFile}>
+      <button
+        type="button"
+        disabled={!profilesLoaded}
+        title={profilesLoaded ? "Télécharger les profils et réglages en JSON" : "En attente des profils du serveur"}
+        onClick={exportFile}
+      >
         Exporter
       </button>
       <button type="button" title="Charger un fichier exporté" onClick={() => input.current?.click()}>
