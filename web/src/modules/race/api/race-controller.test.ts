@@ -93,7 +93,7 @@ describe("RaceController", () => {
     expect(track.enabled).toEqual(TWO_CARS);
 
     timers.advance(3000);
-    expect(race.state.lights).toEqual({ lit: 3, total: 5 });
+    expect(race.state.lights).toMatchObject({ lit: 3, total: 5, plan: [1000, 2000, 3000, 4000, 5000, 5500] });
     expect(track.state.powered).toBe(false);
 
     timers.advance(2500);

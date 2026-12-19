@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from "react";
+import type { Lights } from "#modules/race/api/race-controller.ts";
 import { CountdownOverlay } from "#modules/race/components/countdown-overlay.tsx";
 import { unlockAudio } from "#modules/race/helpers/beep.ts";
+import { planLights } from "#modules/race/helpers/lights-plan.ts";
 
 const LIGHT_MS = 1000;
 const TOTAL = 5;
 
 /** Runs the start lights alone, without a race nor a powerbase: to see them, and hear them. */
 export function LightsTest() {
-  const [lights, setLights] = useState<{ lit: number; total: number } | null>(null);
+  const [lights, setLights] = useState<Lights | null>(null);
   const [greens, setGreens] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -21,19 +23,23 @@ export function LightsTest() {
   const run = () => {
     unlockAudio();
     stop();
-    const step = (lit: number) => {
-      setLights({ lit, total: TOTAL });
+    const plan = planLights(performance.now() + LIGHT_MS, TOTAL, LIGHT_MS, 500 + Math.random() * 2000);
+    const wait = (lit: number) => {
       timer.current = setTimeout(
         () => {
-          if (lit < TOTAL) return step(lit + 1);
-          setLights(null);
-          setGreens((count) => count + 1);
+          if (lit === TOTAL) {
+            setLights(null);
+            setGreens((count) => count + 1);
+            return;
+          }
+          setLights({ lit: lit + 1, total: TOTAL, plan });
+          wait(lit + 1);
         },
-        lit < TOTAL ? LIGHT_MS : 500 + Math.random() * 2000,
+        Math.max(0, (plan[lit] ?? 0) - performance.now()),
       );
     };
-    setLights({ lit: 0, total: TOTAL });
-    timer.current = setTimeout(() => step(1), LIGHT_MS);
+    setLights({ lit: 0, total: TOTAL, plan });
+    wait(0);
   };
 
   return (

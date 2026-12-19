@@ -1,6 +1,7 @@
 import { CAR_COUNT, TICKS_PER_SECOND } from "#libs/powerbase";
 import { Store } from "#libs/store";
 import type { EventLog } from "#modules/common/api/event-log.ts";
+import { type LightsPlan, planLights } from "#modules/race/helpers/lights-plan.ts";
 
 export type RaceMode = "laps" | "time";
 
@@ -27,8 +28,8 @@ export type RacePhase = "setup" | "countdown" | "racing" | "yellow" | "finishing
 /** A car in the race: its passes on the line, in ticks, the first one the start of its lap 1. */
 export type RaceCar = { passes: readonly number[]; finished: boolean };
 
-/** The start lights: `lit` of `total` are on. */
-export type Lights = { lit: number; total: number };
+/** The start lights: `lit` of `total` are on; `plan` says when each comes on, then green. */
+export type Lights = { lit: number; total: number; plan: LightsPlan };
 
 export type RaceState = {
   phase: RacePhase;
@@ -194,12 +195,19 @@ export class RaceController extends Store<RaceState> {
   #countdown(total: number, holdMs: number) {
     this.#clearTimer();
     this.#track.lockPower("Départ en cours");
-    this.#patch({ phase: "countdown", lights: { lit: 0, total } });
-    const light = (lit: number) => {
-      this.#patch({ lights: { lit, total } });
-      this.#timer = this.#timers.setTimeout(() => (lit < total ? light(lit + 1) : this.#green()), lit < total ? LIGHT_MS : holdMs);
+    const plan = planLights(this.#timers.now() + LIGHT_MS, total, LIGHT_MS, holdMs);
+    this.#patch({ phase: "countdown", lights: { lit: 0, total, plan } });
+    // Each step waits for its time in the plan, not for a delay after the last one: a late timer does not delay the
+    // next light.
+    const wait = (lit: number) => {
+      const at = plan[lit] ?? this.#timers.now();
+      this.#timer = this.#timers.setTimeout(() => {
+        if (lit === total) return this.#green();
+        this.#patch({ lights: { lit: lit + 1, total, plan } });
+        wait(lit + 1);
+      }, Math.max(0, at - this.#timers.now()));
     };
-    this.#timer = this.#timers.setTimeout(() => light(1), LIGHT_MS);
+    wait(0);
   }
 
   #green() {
