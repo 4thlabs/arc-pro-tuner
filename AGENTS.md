@@ -21,7 +21,7 @@ doc/                    the protocol, the coding rules
 
 ## Commands
 
-Run from `web/`, with Node 22.18+:
+Run from `web/`, with Node 22.22+:
 
 ```bash
 npm ci
