@@ -1,4 +1,3 @@
-import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { EventLog } from "#modules/common/api/event-log.ts";
 import { EventLogContext } from "#modules/common/hooks/use-event-log.ts";
@@ -15,7 +14,6 @@ import { TuningContext } from "#modules/tuning/hooks/use-tuning.ts";
 
 type AppProvidersProps = {
   children: ReactNode;
-  queryClient: QueryClient;
   log: EventLog;
   track: TrackController;
   tuning: TuningStore;
@@ -24,24 +22,19 @@ type AppProvidersProps = {
   screen: ScreenWakeLock;
 };
 
-/**
- * What every page reads beside the router: the query client, the journal, the track, the settings, the race, the trace
- * and the screen's wake lock.
- */
-export function AppProviders({ children, queryClient, log, track, tuning, race, trace, screen }: AppProvidersProps) {
+/** What every page reads beside the router: the journal, the track, the settings, the race, the trace and the screen's wake lock. */
+export function AppProviders({ children, log, track, tuning, race, trace, screen }: AppProvidersProps) {
   return (
-    <QueryClientProvider client={queryClient}>
-      <EventLogContext value={log}>
-        <TrackContext value={track}>
-          <TuningContext value={tuning}>
-            <RaceContext value={race}>
-              <TraceContext value={trace}>
-                <ScreenWakeLockContext value={screen}>{children}</ScreenWakeLockContext>
-              </TraceContext>
-            </RaceContext>
-          </TuningContext>
-        </TrackContext>
-      </EventLogContext>
-    </QueryClientProvider>
+    <EventLogContext value={log}>
+      <TrackContext value={track}>
+        <TuningContext value={tuning}>
+          <RaceContext value={race}>
+            <TraceContext value={trace}>
+              <ScreenWakeLockContext value={screen}>{children}</ScreenWakeLockContext>
+            </TraceContext>
+          </RaceContext>
+        </TuningContext>
+      </TrackContext>
+    </EventLogContext>
   );
 }

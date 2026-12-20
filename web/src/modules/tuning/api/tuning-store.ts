@@ -13,8 +13,8 @@ import {
 } from "#modules/tuning/helpers/car-settings.ts";
 import { CUSTOM_PRESET, isBuiltInPreset, USER_PRESET_PREFIX, userPresetName } from "#modules/tuning/helpers/presets.ts";
 
-// The keys of the first page's storage: the settings of a browser that used it are kept. Its profiles move to the
-// server, once: see `legacyPresets`.
+// The keys of the browser's storage. The profiles' key is that of the first page, before the server kept them: a browser
+// that used it finds them again.
 const SETTINGS_KEY = "arc-tuner/settings/v1";
 const PRESETS_KEY = "arc-tuner/presets/v1";
 
@@ -24,44 +24,35 @@ export type DriveKey = "power" | "brake" | "paceSpeed";
 export type TuningState = { cars: readonly CarSettings[]; presets: UserPresets };
 
 /**
- * The settings of the 6 cars, kept in the browser's storage, and the saved profiles, a copy of the server's: the page
- * saves them there first, then here.
+ * The settings of the 6 cars and the saved profiles, both kept in the browser's storage. The profiles are shared with
+ * the other tabs of the page: a change reads them from the storage first, and `storageChanged` takes those of another
+ * tab.
  */
 export class TuningStore extends Store<TuningState> {
   readonly #storage: Storage;
 
   constructor(storage: Storage) {
-    // A car's `user:<name>` waits for the server's profiles, which `setPresets` gives.
-    const cars = (loadCars(storage) ?? defaultCars()).map((car) =>
-      userPresetName(car.preset) !== null ? car : { ...car, preset: knownPreset(car.preset, {}) },
-    );
-    super({ cars, presets: {} });
+    // A car whose profile is gone keeps its curve, as `custom`.
+    const presets = loadPresets(storage);
+    const cars = (loadCars(storage) ?? defaultCars()).map((car) => ({ ...car, preset: knownPreset(car.preset, presets) }));
+    super({ cars, presets });
     this.#storage = storage;
   }
 
-  /** The server's profiles: a car whose profile is no longer there keeps its curve, as `custom`. */
-  setPresets(presets: UserPresets) {
-    this.#set({ presets, cars: this.state.cars.map((car) => ({ ...car, preset: knownPreset(car.preset, presets) })) });
+  /**
+   * The storage changed in another tab, at `key` (null: cleared): its profiles are taken. Nothing is written: this
+   * tab's cars may be older than those the other tab kept.
+   */
+  storageChanged(key: string | null) {
+    if (key !== null && key !== PRESETS_KEY) return;
+    const presets = loadPresets(this.#storage);
+    this.setState({ presets, cars: this.state.cars.map((car) => ({ ...car, preset: knownPreset(car.preset, presets) })) });
   }
 
   /** The curve of car `carId`, to save. */
   profileOf(carId: number): Profile | null {
     const car = this.state.cars[carId - 1];
     return car ? sanitizeProfile(car) : null;
-  }
-
-  /** The profiles the first page kept in this browser, which the server does not have yet. */
-  legacyPresets(): UserPresets {
-    try {
-      return sanitizePresets(JSON.parse(this.#storage.getItem(PRESETS_KEY) ?? "null"));
-    } catch {
-      return {};
-    }
-  }
-
-  /** Once they are on the server. */
-  forgetLegacyPresets() {
-    this.#storage.removeItem(PRESETS_KEY);
   }
 
   /** Power, brake and pace speed of the 6 cars, for the Command. */
@@ -101,32 +92,33 @@ export class TuningStore extends Store<TuningState> {
     return Boolean(existing && car && existing.values.some((v, i) => v !== car.values[i]));
   }
 
-  /** Car `carId`'s curve, saved on the server under `name`: the car uses it from now on. */
-  savePreset(carId: number, name: string, profile: Profile | null = this.profileOf(carId)) {
-    const car = this.state.cars[carId - 1];
-    if (!car || !profile) return;
-    const presets = { ...this.state.presets, [name]: profile };
-    // The curve may have moved while the profile was sent: the car is named after it only if it is still that curve.
-    const same = JSON.stringify(sanitizeProfile(car)) === JSON.stringify(profile);
-    this.#set({
-      presets,
-      cars: same
-        ? this.state.cars.map((c, i) => (i === carId - 1 ? { ...c, preset: USER_PRESET_PREFIX + name } : c))
-        : this.state.cars,
-    });
+  /** Car `carId`'s curve, saved under `name`: the car uses it from now on. */
+  savePreset(carId: number, name: string) {
+    const profile = this.profileOf(carId);
+    if (!profile) return;
+    this.#set(
+      {
+        presets: { ...loadPresets(this.#storage), [name]: profile },
+        cars: this.state.cars.map((c, i) => (i === carId - 1 ? { ...c, preset: USER_PRESET_PREFIX + name } : c)),
+      },
+      true,
+    );
   }
 
-  /** A profile removed from the server: the cars that used it keep their curve, as `custom`. */
+  /** A profile removed: the cars that used it keep their curve, as `custom`. */
   deletePreset(name: string) {
-    const { [name]: _removed, ...presets } = this.state.presets;
-    this.#set({ presets, cars: this.state.cars.map((car) => ({ ...car, preset: knownPreset(car.preset, presets) })) });
+    const { [name]: _removed, ...presets } = loadPresets(this.#storage);
+    this.#set(
+      { presets, cars: this.state.cars.map((car) => ({ ...car, preset: knownPreset(car.preset, presets) })) },
+      true,
+    );
   }
 
-  /** An imported file, its profiles saved on the server: they join the others, its cars replace the 6 cars when it has them. */
+  /** An imported file: its profiles join the others, its cars replace the 6 cars when it has them. */
   importData({ presets, cars }: { presets: UserPresets; cars: readonly CarSettings[] | null }) {
-    const merged = { ...this.state.presets, ...presets };
+    const merged = { ...loadPresets(this.#storage), ...presets };
     const nextCars = (cars ?? this.state.cars).map((car) => ({ ...car, preset: knownPreset(car.preset, merged) }));
-    this.#set({ presets: merged, cars: nextCars });
+    this.#set({ presets: merged, cars: nextCars }, true);
   }
 
   #updateCar(carId: number, update: (car: CarSettings) => CarSettings) {
@@ -137,9 +129,11 @@ export class TuningStore extends Store<TuningState> {
     this.#set({ ...this.state, cars });
   }
 
-  #set(state: TuningState) {
+  /** The profiles are written only when `presetsChanged`: else this tab's copy could replace another tab's newer one. */
+  #set(state: TuningState, presetsChanged = false) {
     this.setState(state);
     this.#storage.setItem(SETTINGS_KEY, JSON.stringify({ cars: state.cars }));
+    if (presetsChanged) this.#storage.setItem(PRESETS_KEY, JSON.stringify(state.presets));
   }
 }
 
@@ -150,6 +144,14 @@ const copyProfile = ({ deadzone, start, max, curve, values }: Profile): Profile 
   curve,
   values: [...values],
 });
+
+function loadPresets(storage: Storage): UserPresets {
+  try {
+    return sanitizePresets(JSON.parse(storage.getItem(PRESETS_KEY) ?? "null"));
+  } catch {
+    return {};
+  }
+}
 
 function loadCars(storage: Storage): CarSettings[] | null {
   try {

@@ -1,17 +1,11 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppProviders } from "#app-providers.tsx";
 import { createPage } from "#page.ts";
 
-beforeEach(() => {
-  localStorage.clear();
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
-});
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
+beforeEach(() => localStorage.clear());
+afterEach(cleanup);
 
 async function renderRace() {
   const { router, ...services } = createPage({ history: createMemoryHistory({ initialEntries: ["/course"] }) });

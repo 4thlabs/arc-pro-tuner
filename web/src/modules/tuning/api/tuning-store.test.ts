@@ -37,16 +37,6 @@ describe("TuningStore", () => {
     expect(tuning.state.cars[1]?.curve).toBe(2);
   });
 
-  it("saves the curve that was sent, and names the car after it only if its curve did not move since", () => {
-    const tuning = new TuningStore(localStorage);
-    const sent = tuning.profileOf(1);
-    tuning.setCurve(1, "max", 40);
-    tuning.savePreset(1, "Sec", sent);
-
-    expect(tuning.state.presets.Sec?.max).toBe(100);
-    expect(tuning.state.cars[0]).toMatchObject({ preset: "custom", max: 40 });
-  });
-
   it("says when saving would replace another curve", () => {
     const tuning = new TuningStore(localStorage);
     tuning.savePreset(1, "A");
@@ -56,35 +46,52 @@ describe("TuningStore", () => {
     expect(tuning.wouldReplace("A", 2)).toBe(true);
   });
 
-  it("keeps the cars in storage, and the profiles nowhere: they are the server's", () => {
+  it("keeps the cars and the profiles in storage", () => {
     const tuning = new TuningStore(localStorage);
     tuning.setDrive(3, "paceSpeed", 45);
     tuning.savePreset(3, "Lent");
 
     const reloaded = new TuningStore(localStorage);
     expect(reloaded.state.cars[2]).toMatchObject({ paceSpeed: 45, preset: "user:Lent" });
-    expect(reloaded.state.presets).toEqual({});
-    expect(localStorage.getItem("arc-tuner/presets/v1")).toBeNull();
+    expect(Object.keys(reloaded.state.presets)).toEqual(["Lent"]);
   });
 
-  it("keeps a car's profile name until the server's profiles say it is gone", () => {
-    const tuning = new TuningStore(localStorage);
-    tuning.savePreset(1, "Lent");
-    tuning.savePreset(2, "Vif");
-    const profile = tuning.profileOf(1);
+  it("keeps the profiles another tab saved, and takes them when it says so", () => {
+    const one = new TuningStore(localStorage);
+    const two = new TuningStore(localStorage);
+    one.savePreset(1, "Pluie");
+    two.setDrive(2, "power", 80);
+    two.savePreset(3, "Sec");
+    two.importData({ presets: {}, cars: null });
 
-    const reloaded = new TuningStore(localStorage);
-    reloaded.setPresets(profile ? { Lent: profile } : {});
+    expect(Object.keys(new TuningStore(localStorage).state.presets).sort()).toEqual(["Pluie", "Sec"]);
+    expect(Object.keys(one.state.presets)).toEqual(["Pluie"]);
+    one.storageChanged("arc-tuner/presets/v1");
+    expect(Object.keys(one.state.presets).sort()).toEqual(["Pluie", "Sec"]);
 
-    expect(reloaded.state.cars.slice(0, 2).map((car) => car.preset)).toEqual(["user:Lent", "custom"]);
+    two.deletePreset("Pluie");
+    one.storageChanged("arc-tuner/presets/v1");
+    expect(Object.keys(one.state.presets)).toEqual(["Sec"]);
+    expect(one.state.cars[0]?.preset).toBe("custom");
   });
 
-  it("reads, then forgets, the profiles the first page kept", () => {
+  it("writes none of its cars when it takes the profiles of another tab", () => {
+    const one = new TuningStore(localStorage);
+    const two = new TuningStore(localStorage);
+    one.setDrive(1, "power", 40);
+    one.savePreset(2, "Pluie");
+    two.storageChanged("arc-tuner/presets/v1");
+
+    expect(new TuningStore(localStorage).state.cars[0]?.power).toBe(40);
+  });
+
+  it("reads the profiles the first page kept, under the same key", () => {
     localStorage.setItem("arc-tuner/presets/v1", JSON.stringify({ Pluie: { max: 60 } }));
+    localStorage.setItem("arc-tuner/settings/v1", JSON.stringify({ cars: [{ preset: "user:Pluie" }, { preset: "user:Vif" }, {}, {}, {}, {}] }));
     const tuning = new TuningStore(localStorage);
 
-    expect(tuning.legacyPresets().Pluie).toMatchObject({ max: 60 });
-    tuning.forgetLegacyPresets();
-    expect(tuning.legacyPresets()).toEqual({});
+    expect(tuning.state.presets.Pluie).toMatchObject({ max: 60 });
+    // A car whose profile is gone keeps its curve, as `custom`.
+    expect(tuning.state.cars.slice(0, 2).map((car) => car.preset)).toEqual(["user:Pluie", "custom"]);
   });
 });

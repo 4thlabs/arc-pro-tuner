@@ -4,7 +4,6 @@ import { ClearLapsButton } from "#modules/track/components/clear-laps-button.tsx
 import { useTrack, useTrackState } from "#modules/track/hooks/use-track.ts";
 import { CarCard } from "#modules/tuning/components/car-card.tsx";
 import { TuningFileButtons } from "#modules/tuning/components/tuning-file-buttons.tsx";
-import { useProfilesSync } from "#modules/tuning/hooks/use-profiles.ts";
 import { useTuning } from "#modules/tuning/hooks/use-tuning.ts";
 
 export const Route = createFileRoute("/_app/")({
@@ -21,7 +20,6 @@ function TuningPage() {
   const live = useTrackState((state) => state.live);
   const laps = useTrackState((state) => state.laps);
   const pace = useTrackState((state) => state.pace);
-  useProfilesSync();
 
   const sendProfile = (carId: number) => {
     const car = tuning.state.cars[carId - 1];

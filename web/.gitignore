@@ -1,5 +1,5 @@
-# Written by orval from openapi.json, itself written by `cargo quoll gen` and gitignored at the root.
-/src/libs/api/generated.ts
 # Written by the router's plugin and `tsr generate`.
 /src/routeTree.gen.ts
 /dist
+# Where the README puts the trace of `ARC_TRACE_FILE`.
+/data

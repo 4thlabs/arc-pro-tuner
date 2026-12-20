@@ -6,7 +6,7 @@ export function registerServiceWorker() {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   // After the page's own loads, which the first visit must not wait behind.
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch((error: unknown) => {
+    navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((error: unknown) => {
       console.warn("Service worker non enregistré : la page ne marchera pas hors ligne", error);
     });
   });

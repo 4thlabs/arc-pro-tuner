@@ -1,4 +1,3 @@
-import { QueryClient } from "@tanstack/react-query";
 import type { RouterHistory } from "@tanstack/react-router";
 import { Powerbase } from "#libs/powerbase";
 import { EventLog } from "#modules/common/api/event-log.ts";
@@ -24,21 +23,25 @@ type PageOptions = {
  * to another keeps it.
  */
 export function createPage({ history, storage = localStorage, powerbase = new Powerbase() }: PageOptions = {}) {
-  const queryClient = new QueryClient();
   const log = new EventLog();
   const track = new TrackController(powerbase, log);
   const tuning = new TuningStore(storage);
   const race = new RaceController(track, log, storage);
   // The screen stays on while the powerbase is connected.
   const screen = new ScreenWakeLock(track, log);
-  // Debug mode (`?debug`): the Bluetooth trace goes to the server, which keeps it if started with ARC_TRACE_FILE.
+  // Debug mode (`?debug`): the Bluetooth trace goes to the debug server, which keeps it if started with ARC_TRACE_FILE.
   const trace = new TraceRecorder(powerbase, log, race);
   if (debugFlag(storage, globalThis.location?.search ?? "")) trace.start();
+
+  // The profiles another tab saved or removed.
+  globalThis.addEventListener?.("storage", (event: StorageEvent) => {
+    if (event.storageArea === storage) tuning.storageChanged(event.key);
+  });
 
   // The Command carries the power, the brake and the pace speed of the settings: sent again when they change.
   track.setCars(tuning.drives());
   tuning.subscribe(() => track.setCars(tuning.drives()));
 
-  const router = createPageRouter({ queryClient }, history);
-  return { queryClient, log, track, tuning, race, trace, screen, router };
+  const router = createPageRouter(history);
+  return { log, track, tuning, race, trace, screen, router };
 }

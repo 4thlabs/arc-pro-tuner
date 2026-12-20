@@ -5,7 +5,6 @@ import { ScreenOnBadge } from "#modules/screen/components/screen-on-badge.tsx";
 import { ConnectionControls } from "#modules/track/components/connection-controls.tsx";
 import { PowerToggle } from "#modules/track/components/power-toggle.tsx";
 import { UnsupportedBanner } from "#modules/track/components/unsupported-banner.tsx";
-import { ServerVersion } from "#routes/_app/-shell/server-version.tsx";
 
 /** The header, the page, the journal. */
 export function AppLayout() {
@@ -30,7 +29,6 @@ export function AppLayout() {
       <UnsupportedBanner />
       <Outlet />
       <LogPanel />
-      <ServerVersion />
     </>
   );
 }

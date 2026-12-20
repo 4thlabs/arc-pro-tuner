@@ -1,6 +1,1 @@
 node_modules
-target/
-# The OpenAPI document of the server, which `cargo quoll gen` writes from its contract.
-web/openapi.json
-# The profiles `cargo quoll dev` saves.
-/data/

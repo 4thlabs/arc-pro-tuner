@@ -8,7 +8,10 @@ export type TraceRace = {
   subscribe(listener: () => void): () => void;
 };
 
-/** `off` until started; `failed` once the server refused a part, which happens when it keeps no trace. */
+/**
+ * `off` until started; `failed` once a part was refused: the page is not served by the debug server, or that server
+ * keeps no trace.
+ */
 export type TraceStatus = "off" | "on" | "failed";
 
 type TraceOptions = {
@@ -23,11 +26,11 @@ const FLUSH_MS = 300;
 const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(" ");
 
 const postTrace = (body: string) =>
-  fetch("/api/debug/trace", { method: "POST", body, headers: { "content-type": "text/plain" } });
+  fetch(`${import.meta.env.BASE_URL}api/debug/trace`, { method: "POST", body, headers: { "content-type": "text/plain" } });
 
 /**
  * Debug mode: the powerbase's raw packets, both ways, what the connection found, the page's log and the race's phases,
- * one line each, sent to the server every 300 ms. The server appends them to its trace file.
+ * one line each, sent every 300 ms to the debug server, which appends them to its trace file.
  */
 export class TraceRecorder extends Store<{ status: TraceStatus }> {
   readonly #powerbase: Powerbase;
@@ -108,7 +111,10 @@ export class TraceRecorder extends Store<{ status: TraceStatus }> {
     this.#stops = [];
     this.setState({ status: "failed" });
     const reason = error instanceof Error ? error.message : String(error);
-    this.#log.add(`Trace arrêtée (${reason}) : le serveur la garde-t-il, avec ARC_TRACE_FILE ?`, "error");
+    this.#log.add(
+      `Trace arrêtée (${reason}) : la page est-elle servie par le serveur de debug, lancé avec ARC_TRACE_FILE ?`,
+      "error",
+    );
   }
 
   #add(line: string) {
