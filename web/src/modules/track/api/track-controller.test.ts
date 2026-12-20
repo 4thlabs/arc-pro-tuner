@@ -37,6 +37,11 @@ class FakePowerbase extends Powerbase {
   pass(carId: number, time: number) {
     this.emit("slot", { sequence: 0, carId, finish: [time, 0], pit: [0, 0] });
   }
+
+  /** A Throttle notification: the powerbase clock is at `timestamp`. */
+  clock(timestamp: number) {
+    this.emit("throttle", { sequence: 0, timestamp, digital: true, picVersion: 0, baseVersion: 0, cars: [] });
+  }
 }
 
 let powerbase: FakePowerbase;
@@ -156,6 +161,35 @@ describe("TrackController", () => {
     powerbase.pass(3, 20640);
 
     expect(track.state.laps[2]).toEqual([650, 640]);
+  });
+
+  it("places a pass told late by its time on the powerbase clock, not by when it is told", async () => {
+    powerbase.clock(900);
+    await track.setPower(true);
+    powerbase.pass(3, 1000);
+    powerbase.pass(3, 1650);
+    powerbase.clock(2300);
+    await track.setPower(false);
+    // Crossed at 2290 with the power on, told after the power off: the lap counts.
+    powerbase.pass(3, 2290);
+    // Pushed over the line at 5000 with the power off, told after the power on at 5050: it starts a new lap.
+    powerbase.clock(5050);
+    await track.setPower(true);
+    powerbase.pass(3, 5000);
+    powerbase.pass(3, 5700);
+    powerbase.pass(3, 6340);
+
+    expect(track.state.laps[2]).toEqual([650, 640, 640]);
+  });
+
+  it("tells when a Command did not reach the powerbase", async () => {
+    powerbase.sendCommand = () => Promise.reject(new Error("GATT"));
+    await track.setPower(true);
+    expect(track.state.commandFailed).toBe(true);
+
+    powerbase.sendCommand = () => Promise.resolve();
+    await track.setPower(false);
+    expect(track.state.commandFailed).toBe(false);
   });
 
   it("tells each pass on the line, with its time", () => {

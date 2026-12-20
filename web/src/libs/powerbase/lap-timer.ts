@@ -19,8 +19,11 @@ export class LapTimer {
     return this.#laps;
   }
 
-  /** A new pass from a Slot packet's finish times. Returns null if nothing changed. */
-  pass(finish: readonly [number, number]): LapPass | null {
+  /**
+   * A new pass from a Slot packet's finish times. Returns null if nothing changed. `measured` tells whether the time from
+   * the previous pass to this one, on the powerbase clock, makes a lap: when it does not, this pass starts a new lap.
+   */
+  pass(finish: readonly [number, number], measured: (from: number, to: number) => boolean = () => true): LapPass | null {
     const time = Math.max(...finish);
     if (!time || time === this.#lastPass) return null;
     const lane = finish[0] === time ? 1 : 2;
@@ -29,7 +32,7 @@ export class LapTimer {
     this.#lastPass = time;
     this.#fresh = false;
     // First pass seen, a restart, or the powerbase clock restarted: no previous pass to measure from.
-    if (previous === null || fresh || time < previous) return { time, lane, lap: null };
+    if (previous === null || fresh || time < previous || !measured(previous, time)) return { time, lane, lap: null };
     const lap = time - previous;
     this.#laps = [...this.#laps, lap];
     return { time, lane, lap };

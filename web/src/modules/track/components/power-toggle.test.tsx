@@ -7,16 +7,20 @@ import { TrackContext } from "#modules/track/hooks/use-track.ts";
 
 afterEach(cleanup);
 
-type FakeState = { status: ConnectionStatus; powered: boolean; powerLock: string | null };
+type FakeState = { status: ConnectionStatus; powered: boolean; commandFailed: boolean; powerLock: string | null };
 
 /** A track whose power follows what the button asks, and that the test connects and locks. */
 class FakeTrack extends Store<FakeState> {
   constructor(state: Partial<FakeState> = {}) {
-    super({ status: "connected", powered: false, powerLock: null, ...state });
+    super({ status: "connected", powered: false, commandFailed: false, powerLock: null, ...state });
   }
 
+  sent: boolean[] = [];
+
   async setPower(on: boolean) {
-    this.setState({ ...this.state, powered: on });
+    this.sent.push(on);
+    // The lock keeps the power off, as the track controller does.
+    this.setState({ ...this.state, powered: on && this.state.powerLock === null });
   }
 
   set(patch: Partial<FakeState>) {
@@ -54,14 +58,28 @@ describe("PowerToggle", () => {
     expect(button.textContent).toBe("● Courant ON");
   });
 
-  it("cannot be turned on while the power is locked, nor while disconnected", () => {
+  it("sends the power off again while the power is locked", async () => {
     const track = new FakeTrack({ powerLock: "Drapeau jaune" });
     const button = renderToggle(track) as HTMLButtonElement;
-    expect(button.disabled).toBe(true);
-    expect(button.title).toBe("Drapeau jaune");
+    expect(button.disabled).toBe(false);
+    expect(button.title).toBe("Drapeau jaune : cliquer pour renvoyer la coupure");
 
-    act(() => track.set({ powerLock: null, status: "disconnected" }));
+    await act(async () => void fireEvent.click(button));
+    expect(track.sent).toEqual([false]);
+  });
+
+  it("stops the track on a click when the last Command did not get through", async () => {
+    const track = new FakeTrack({ powered: false, commandFailed: true });
+    const button = renderToggle(track);
+    expect(button.textContent).toBe("⚠ Courant ?");
+
+    await act(async () => void fireEvent.click(button));
+    expect(track.sent).toEqual([false]);
+  });
+
+  it("does not tell the power while disconnected: the powerbase keeps the last Command", () => {
+    const button = renderToggle(new FakeTrack({ status: "disconnected", powered: true })) as HTMLButtonElement;
+    expect(button.textContent).toBe("Courant ?");
     expect(button.disabled).toBe(true);
-    expect(button.textContent).toBe("○ Courant OFF");
   });
 });
