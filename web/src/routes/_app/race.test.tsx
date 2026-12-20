@@ -8,13 +8,13 @@ beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
 async function renderRace() {
-  const { router, ...services } = createPage({ history: createMemoryHistory({ initialEntries: ["/course"] }) });
+  const { router, ...services } = createPage({ history: createMemoryHistory({ initialEntries: ["/race"] }) });
   render(
     <AppProviders {...services}>
       <RouterProvider router={router} />
     </AppProviders>,
   );
-  await screen.findByText("Départ");
+  await screen.findByText("Start");
   return services;
 }
 
@@ -22,12 +22,12 @@ describe("the race page", () => {
   it("sets the race, and waits for the powerbase to start it", async () => {
     const { race } = await renderRace();
 
-    fireEvent.click(screen.getByText("Au temps"));
+    fireEvent.click(screen.getByText("Time"));
     fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "8" } });
-    fireEvent.click(screen.getByLabelText(/Voiture 3/));
+    fireEvent.click(screen.getByLabelText(/Car 3/));
 
     expect(race.state.config).toMatchObject({ mode: "time", minutes: 8 });
     expect(race.state.config.cars[2]).toBe(true);
-    expect((screen.getByText("Départ") as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByText("Start") as HTMLButtonElement).disabled).toBe(true);
   });
 });

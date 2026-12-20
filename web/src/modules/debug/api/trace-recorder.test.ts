@@ -64,7 +64,7 @@ describe("TraceRecorder", () => {
     tick(1500);
     powerbase.emit("raw", { dir: "tx", name: "Command", bytes: new Uint8Array([3, 0x3f, 0]) });
     race.go("countdown");
-    log.add("Départ !", "ok");
+    log.add("Go!", "ok");
     trace.mark();
     await trace.flush();
 
@@ -72,9 +72,9 @@ describe("TraceRecorder", () => {
       "    0.000 --- trace start ---",
       "    1.500 tx Command       03 3f 00",
       "    1.500 race countdown",
-      "    1.500 log ok: Départ !",
+      "    1.500 log ok: Go!",
       "    1.500 =============== MARK ===============",
-      "    1.500 log ok: Marqueur posé dans la trace",
+      "    1.500 log ok: Mark set in the trace",
       "",
     ]);
   });
@@ -119,6 +119,6 @@ describe("TraceRecorder", () => {
 
     expect(trace.state.status).toBe("failed");
     expect(sent).toHaveLength(1);
-    expect(log.state.at(-1)?.message).toMatch(/^Trace arrêtée \(HTTP 404\)/);
+    expect(log.state.at(-1)?.message).toMatch(/^Trace stopped \(HTTP 404\)/);
   });
 });

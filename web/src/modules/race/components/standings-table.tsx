@@ -6,7 +6,7 @@ import type { Gap, Standing } from "#modules/race/helpers/standings.ts";
 
 const formatGap = (gap: Gap | null) => {
   if (!gap) return "—";
-  if ("laps" in gap) return `+${gap.laps} tour${gap.laps > 1 ? "s" : ""}`;
+  if ("laps" in gap) return `+${gap.laps} lap${gap.laps > 1 ? "s" : ""}`;
   return `+${(gap.ticks / TICKS_PER_SECOND).toFixed(2)} s`;
 };
 
@@ -20,11 +20,11 @@ export function StandingsTable({ rows }: { rows: readonly Standing[] }) {
       <thead>
         <tr>
           <th>Pos</th>
-          <th>Voiture</th>
-          <th>Tours</th>
-          <th>Dernier</th>
-          <th>Meilleur</th>
-          <th>Écart</th>
+          <th>Car</th>
+          <th>Laps</th>
+          <th>Last</th>
+          <th>Best</th>
+          <th>Gap</th>
         </tr>
       </thead>
       <tbody>
@@ -35,8 +35,8 @@ export function StandingsTable({ rows }: { rows: readonly Standing[] }) {
               <td className="pos">{i + 1}</td>
               <td>
                 <span className="dot" />
-                Voiture {row.carId} · {color.name}
-                {row.finished && <span className="flag-done" role="img" aria-label="Arrivée" title="Arrivée" />}
+                Car {row.carId} · {color.name}
+                {row.finished && <span className="flag-done" role="img" aria-label="Finished" title="Finished" />}
               </td>
               <td>{row.laps}</td>
               <td>{formatLap(row.lastLap)}</td>

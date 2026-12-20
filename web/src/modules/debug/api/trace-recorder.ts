@@ -85,7 +85,7 @@ export class TraceRecorder extends Store<{ status: TraceStatus }> {
   mark() {
     if (this.state.status !== "on") return;
     this.#add("=============== MARK ===============");
-    this.#log.add("Marqueur posé dans la trace", "ok");
+    this.#log.add("Mark set in the trace", "ok");
   }
 
   /** Sends the lines gathered since the last time, once the part before is sent. */
@@ -112,7 +112,7 @@ export class TraceRecorder extends Store<{ status: TraceStatus }> {
     this.setState({ status: "failed" });
     const reason = error instanceof Error ? error.message : String(error);
     this.#log.add(
-      `Trace arrêtée (${reason}) : la page est-elle servie par le serveur de debug, lancé avec ARC_TRACE_FILE ?`,
+      `Trace stopped (${reason}): is the page served by the debug server, started with ARC_TRACE_FILE?`,
       "error",
     );
   }

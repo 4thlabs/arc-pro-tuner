@@ -113,7 +113,7 @@ button.icon:hover:not(:disabled) { color: var(--text); }
 }
 footer { margin: 0 16px 16px; font-size: 12px; color: var(--mute); }
 
-/* Course */
+/* Race */
 .race { max-width: 960px; margin: 0 auto; padding: 16px; }
 .race-setup { display: grid; gap: 18px; max-width: 760px; margin: 0 auto; }
 .race-setup h3 { margin: 4px 0 -6px; font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--mute); }

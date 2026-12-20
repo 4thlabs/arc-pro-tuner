@@ -22,20 +22,20 @@ export function TuningFileButtons() {
     try {
       imported = parseExport(await file.text());
     } catch (error) {
-      log.add(`Import impossible : ${messageOf(error)}`, "error");
+      log.add(`Import failed: ${messageOf(error)}`, "error");
       return;
     }
     tuning.importData(imported);
-    log.add(`Import : ${Object.keys(imported.presets).length} profil(s)${imported.cars ? " et réglages des 6 voitures" : ""}`, "ok");
+    log.add(`Import: ${Object.keys(imported.presets).length} profile(s)${imported.cars ? " and the settings of the 6 cars" : ""}`, "ok");
   };
 
   return (
     <>
-      <button type="button" title="Télécharger les profils et réglages en JSON" onClick={exportFile}>
-        Exporter
+      <button type="button" title="Download the profiles and settings as JSON" onClick={exportFile}>
+        Export
       </button>
-      <button type="button" title="Charger un fichier exporté" onClick={() => input.current?.click()}>
-        Importer
+      <button type="button" title="Load an exported file" onClick={() => input.current?.click()}>
+        Import
       </button>
       <input
         ref={input}

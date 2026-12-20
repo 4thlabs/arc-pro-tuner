@@ -121,7 +121,7 @@ describe("TrackController", () => {
   });
 
   it("keeps the power off while it is locked", async () => {
-    track.lockPower("Drapeau jaune");
+    track.lockPower("Yellow flag");
     await track.setPower(true);
     expect(track.state.powered).toBe(false);
     expect(powerbase.commands.at(-1)?.slice(0, 2)).toEqual([3, 0]);
@@ -135,7 +135,7 @@ describe("TrackController", () => {
     track.setEnabled([true, false, true, true, true, true]);
     powerbase.link = false;
     powerbase.emit("disconnect", undefined);
-    track.lockPower("Drapeau jaune");
+    track.lockPower("Yellow flag");
     powerbase.commands = [];
     powerbase.connect = async () => {
       powerbase.link = true;

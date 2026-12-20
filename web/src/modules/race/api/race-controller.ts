@@ -79,6 +79,9 @@ const RESTART_LIGHTS = 3;
 export const RACE_LIMITS = { laps: { min: 1, max: 999 }, minutes: { min: 1, max: 120 } } as const;
 
 const sixOf = <T>(value: T): T[] => Array.from({ length: CAR_COUNT }, () => value);
+
+/** 1st, 2nd, 3rd, 4th… */
+const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 const newCars = (): RaceCar[] => sixOf({ passes: [], finished: false });
 
 /**
@@ -155,7 +158,7 @@ export class RaceController extends Store<RaceState> {
     this.#latest = null;
     this.#patch({ cars: newCars(), finishOrder: [] });
     this.#track.setEnabled(config.cars);
-    this.#log.add(config.mode === "laps" ? `Course en ${config.laps} tours` : `Course de ${config.minutes} min`, "ok");
+    this.#log.add(config.mode === "laps" ? `${config.laps}-lap race` : `${config.minutes}-minute race`, "ok");
     this.#startLights();
   }
 
@@ -164,7 +167,7 @@ export class RaceController extends Store<RaceState> {
     const { phase } = this.state;
     if (phase === "countdown" && this.#elapsed > 0) {
       this.#clearTimer();
-      this.#track.lockPower("Drapeau jaune");
+      this.#track.lockPower("Yellow flag");
       this.#patch({ phase: "yellow", lights: null });
       return;
     }
@@ -174,15 +177,15 @@ export class RaceController extends Store<RaceState> {
     this.#since = null;
     this.#resumeTo = phase;
     this.#patch({ phase: "yellow" });
-    this.#track.lockPower("Drapeau jaune");
-    this.#log.add("Drapeau jaune", "error");
+    this.#track.lockPower("Yellow flag");
+    this.#log.add("Yellow flag", "error");
   }
 
   /** After a yellow flag: 3 lights, then green; the 5 of the start if the race never went green. */
   resume() {
     if (this.state.phase !== "yellow") return;
     if (!this.#track.connected) {
-      this.#log.add("Reprise impossible : powerbase déconnectée", "error");
+      this.#log.add("Cannot resume: powerbase disconnected", "error");
       return;
     }
     if (this.#raced) this.#countdown(RESTART_LIGHTS, LIGHT_MS);
@@ -193,7 +196,7 @@ export class RaceController extends Store<RaceState> {
   stop() {
     const { phase } = this.state;
     if (phase === "setup" || phase === "finished") return;
-    this.#finish("Course arrêtée");
+    this.#finish("Race stopped");
   }
 
   /** Back to the setup. */
@@ -213,13 +216,13 @@ export class RaceController extends Store<RaceState> {
     this.#clearTimer();
     // The phase first: the track's change would bring the race back here while it is still counting down.
     this.#patch({ phase: "yellow", lights: null });
-    this.#track.lockPower("Powerbase déconnectée");
-    this.#log.add("Powerbase déconnectée : départ suspendu", "error");
+    this.#track.lockPower("Powerbase disconnected");
+    this.#log.add("Powerbase disconnected: start on hold", "error");
   }
 
   #countdown(total: number, holdMs: number) {
     this.#clearTimer();
-    this.#track.lockPower("Départ en cours");
+    this.#track.lockPower("Start in progress");
     const plan = planLights(this.#timers.now() + LIGHT_MS, total, LIGHT_MS, holdMs);
     this.#patch({ phase: "countdown", lights: { lit: 0, total, plan } });
     // Each step waits for its time in the plan, not for a delay after the last one: a late timer does not delay the
@@ -247,7 +250,7 @@ export class RaceController extends Store<RaceState> {
     this.#track.lockPower(null);
     void this.#track.setPower(true);
     this.#patch({ phase: this.#resumeTo, lights: null, greens: this.state.greens + 1 });
-    this.#log.add(first ? "Départ !" : "Reprise", "ok");
+    this.#log.add(first ? "Go!" : "Resumed", "ok");
     this.#scheduleTimeUp();
   }
 
@@ -262,7 +265,7 @@ export class RaceController extends Store<RaceState> {
     this.#timer = null;
     if (this.state.phase !== "racing") return;
     this.#patch({ phase: "finishing" });
-    this.#log.add("Temps écoulé : dernier tour", "ok");
+    this.#log.add("Time is up: last lap", "ok");
   }
 
   #onPass(carId: number, raw: number) {
@@ -284,7 +287,7 @@ export class RaceController extends Store<RaceState> {
     });
     if (!finished) return;
 
-    this.#log.add(`Voiture ${carId} arrivée (${this.state.finishOrder.length}e)`, "ok");
+    this.#log.add(`Car ${carId} finished (${ordinal(this.state.finishOrder.length)})`, "ok");
     if (phase === "racing") {
       this.#clearTimer();
       this.#patch({ phase: "finishing" });
@@ -292,7 +295,7 @@ export class RaceController extends Store<RaceState> {
       this.#resumeTo = "finishing";
     }
     if (this.state.cars.every((c, i) => c.finished || !config.cars[i])) {
-      this.#finish("Course terminée");
+      this.#finish("Race over");
     } else {
       this.#track.setEnabled(this.#runningCars());
     }
@@ -309,7 +312,7 @@ export class RaceController extends Store<RaceState> {
         this.#epoch += 1;
         const since = Math.round(((this.#timers.now() - this.#latest.at) * TICKS_PER_SECOND) / 1000);
         this.#offset = this.#latest.time + Math.max(1, since) - raw;
-        this.#log.add("Horloge de la powerbase repartie de zéro : ce tour est estimé", "error");
+        this.#log.add("The powerbase clock restarted from zero: this lap is estimated", "error");
       }
     }
     this.#raw[carId - 1] = { time: raw, epoch: this.#epoch };

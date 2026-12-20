@@ -1,8 +1,8 @@
 {
   "name": "ARC Pro Tuner",
   "short_name": "ARC Tuner",
-  "description": "Réglages et courses pour la powerbase Scalextric ARC Pro, en Bluetooth.",
-  "lang": "fr",
+  "description": "Tuning and races for the Scalextric ARC Pro powerbase, over Bluetooth.",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

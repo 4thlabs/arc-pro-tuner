@@ -15,7 +15,7 @@ export function LapSummary({ laps }: { laps: readonly number[] }) {
     <>
       <div className="laps">
         <span>
-          {laps.length} tour{laps.length > 1 ? "s" : ""}
+          {laps.length} lap{laps.length > 1 ? "s" : ""}
         </span>
         <span>
           dernier <b>{formatLap(laps.at(-1))}</b>

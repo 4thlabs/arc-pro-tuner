@@ -20,8 +20,8 @@ export function TraceBadge() {
   if (status === "off") return null;
   if (status === "failed") {
     return (
-      <span className="trace-badge failed" title="Le serveur de debug n'a pas pris la trace : voir le journal">
-        Trace arrêtée
+      <span className="trace-badge failed" title="The debug server did not take the trace: see the log">
+        Trace stopped
       </span>
     );
   }
@@ -29,7 +29,7 @@ export function TraceBadge() {
     <button
       type="button"
       className="trace-badge"
-      title="Mode debug : la trace Bluetooth part au serveur de debug. Marque le moment où quelque chose cloche (touche M)."
+      title="Debug mode: the Bluetooth trace goes to the debug server. Mark the moment something goes wrong (M key)."
       onClick={() => trace.mark()}
     >
       ● Trace · marquer (M)

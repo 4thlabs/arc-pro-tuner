@@ -11,7 +11,7 @@ type CountdownOverlayProps = {
   lights: Lights | null;
   /** How many times the lights went green: a new value shows GO. Lights that go out with no new value were cancelled. */
   greens: number;
-  /** Called on "Annuler". */
+  /** Called on "Cancel". */
   onCancel: () => void;
 };
 
@@ -49,7 +49,7 @@ export function CountdownOverlay({ lights, greens, onCancel }: CountdownOverlayP
       <StartGantry lit={lights?.lit ?? 0} total={lights?.total ?? go ?? 5} go={go !== null} big />
       {lights && (
         <button type="button" className="cancel" onClick={onCancel}>
-          Annuler
+          Cancel
         </button>
       )}
     </div>

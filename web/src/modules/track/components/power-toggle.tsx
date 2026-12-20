@@ -19,9 +19,9 @@ export function PowerToggle() {
         type="button"
         className="power"
         disabled
-        title="Déconnecté : la powerbase garde la dernière commande reçue, la piste peut être sous courant"
+        title="Disconnected: the powerbase keeps the last command it got, the track may still be powered"
       >
-        Courant ?
+        Power ?
       </button>
     );
   }
@@ -32,10 +32,10 @@ export function PowerToggle() {
       <button
         type="button"
         className="power danger"
-        title="La dernière commande n'est pas passée : cliquer pour couper le courant"
+        title="The last command did not get through: click to cut the power"
         onClick={() => void track.setPower(false)}
       >
-        ⚠ Courant ?
+        ⚠ Power ?
       </button>
     );
   }
@@ -43,10 +43,10 @@ export function PowerToggle() {
   // Locked off, as during the start lights and the yellow flags: a click sends the power off again.
   const title =
     lock !== null && !powered
-      ? `${lock} : cliquer pour renvoyer la coupure`
+      ? `${lock}: click to send the power cut again`
       : powered
-        ? "Courant allumé : cliquer pour le couper"
-        : "Courant coupé : cliquer pour allumer la piste avec les puissances réglées";
+        ? "Power on: click to cut it"
+        : "Power off: click to power the track with the set powers";
 
   return (
     <button
@@ -56,7 +56,7 @@ export function PowerToggle() {
       title={title}
       onClick={() => void track.setPower(!powered && lock === null)}
     >
-      {powered ? "● Courant ON" : "○ Courant OFF"}
+      {powered ? "● Power ON" : "○ Power OFF"}
     </button>
   );
 }

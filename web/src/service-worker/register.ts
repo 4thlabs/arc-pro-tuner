@@ -7,7 +7,7 @@ export function registerServiceWorker() {
   // After the page's own loads, which the first visit must not wait behind.
   window.addEventListener("load", () => {
     navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch((error: unknown) => {
-      console.warn("Service worker non enregistré : la page ne marchera pas hors ligne", error);
+      console.warn("Service worker not registered: the page will not work offline", error);
     });
   });
 }

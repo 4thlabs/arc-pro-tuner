@@ -133,7 +133,7 @@ describe("ScreenWakeLock", () => {
     track.set("connected");
     await settle();
     expect(screen.state.held).toBe(false);
-    expect(log.state[0]?.message).toBe("Écran allumé refusé : battery saver");
+    expect(log.state[0]?.message).toBe("Screen wake lock refused: battery saver");
 
     // The track changes at each throttle notification: the refusal is not asked again.
     for (let i = 0; i < 5; i++) track.touch();

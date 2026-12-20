@@ -15,9 +15,9 @@ export function Podium({ rows }: { rows: readonly Standing[] }) {
         return (
           <div key={row.carId} className={`step p${place}`} style={{ "--car": color.css } as CSSProperties}>
             <span className="who">
-              Voiture {row.carId} · {color.name}
+              Car {row.carId} · {color.name}
             </span>
-            <span className="best">meilleur tour {formatLap(row.bestLap)}</span>
+            <span className="best">best lap {formatLap(row.bestLap)}</span>
             <div className="block">{place}</div>
           </div>
         );
