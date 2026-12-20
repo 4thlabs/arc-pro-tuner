@@ -1,147 +1,147 @@
 # ARC Pro Tuner
 
-Petite app web pour régler la powerbase **Scalextric ARC Pro** en Bluetooth et y faire des courses, directement depuis le navigateur.
+A small web app to tune the **Scalextric ARC Pro** powerbase over Bluetooth and to race with it, right from the browser.
 
-Elle est en ligne sur **https://4thlabs.github.io/arc-pro-tuner/** : une page statique, sans serveur, dont les données restent dans le navigateur.
+It is online at **https://4thlabs.github.io/arc-pro-tuner/**: a static page, with no server, whose data stays in the browser.
 
-**Profils** :
+**Profiles**:
 
-- profil de gâchette de chaque manette (préréglages, réglage zone morte / départ / max / courbe, ou courbe dessinée au doigt) ;
-- puissance max et force du frein par voiture ;
-- courant de la piste ON / OFF ;
-- gâchette, frein et changement de voie en direct ;
-- chrono au tour de chaque voiture (dernier, meilleur, 5 derniers) ;
-- pace car : la powerbase fait rouler une voiture seule, à la vitesse réglée ;
-- profils perso : enregistre un profil sous un nom pour le réutiliser sur n'importe quelle voiture. Ils sont gardés dans le navigateur ;
-- export / import en JSON de tes profils et des réglages des 6 voitures, pour les sauvegarder ou les passer d'un appareil à l'autre.
+- trigger profile of each controller (presets, dead zone / start / max / curve settings, or a curve drawn with your finger);
+- max power and brake strength per car;
+- track power ON / OFF;
+- live trigger, brake and lane change;
+- lap timing for each car (last, best, last 5);
+- pace car: the powerbase drives a car on its own, at the set speed;
+- custom profiles: save a profile under a name to reuse it on any car. They are kept in the browser;
+- JSON export / import of your profiles and of the settings of the 6 cars, to back them up or move them from one device to another.
 
-**Course** :
+**Race**:
 
-- au tour (N tours) ou au temps (X minutes), avec les voitures choisies (celles dont la manette est branchée par défaut) ;
-- feux de départ, sans courant tant qu'ils sont rouges : pas de faux départ. La grille est derrière la ligne : le premier passage lance le tour 1 ;
-- classement en direct : tours, dernier et meilleur tour, écart au premier ;
-- drapeau jaune (bouton ou barre d'espace) : courant coupé, chrono de course arrêté, reprise après 3 feux. Couper le courant d'ailleurs lève aussi le drapeau jaune ;
-- arrivée : quand le premier a fini (ou que le temps est écoulé), chaque voiture finit son tour, et son courant est coupé quand elle passe la ligne.
+- by laps (N laps) or by time (X minutes), with the chosen cars (by default, those whose controller is plugged in);
+- start lights, with no power while they are red: no false start. The grid is behind the line: the first crossing starts lap 1;
+- live standings: laps, last and best lap, gap to the leader;
+- yellow flag (button or space bar): power cut, race clock stopped, restart after 3 lights. Cutting the power from elsewhere also raises the yellow flag;
+- finish: when the leader has finished (or the time is up), each car finishes its lap, and its power is cut when it crosses the line.
 
-**Application** :
+**App**:
 
-- s'installe depuis Chrome ou Edge (ordi et Android) et s'ouvre dans sa propre fenêtre, sans la barre du navigateur ;
-- se charge même hors ligne : la page est gardée en cache ;
-- garde l'écran allumé tant que la powerbase est connectée, en course comme en roulage libre (Chrome, Edge, Android, Safari iOS 16.4+) : une icône ☀ dans l'en-tête le montre.
+- installs from Chrome or Edge (desktop and Android) and opens in its own window, without the browser bar;
+- loads even offline: the page is kept in cache;
+- keeps the screen on while the powerbase is connected, in a race as in free driving (Chrome, Edge, Android, Safari iOS 16.4+): a ☀ icon in the header shows it.
 
-Les profils, les réglages des voitures et ceux de la course sont gardés dans le navigateur : pense à exporter tes profils pour les sauvegarder. Le protocole est décrit dans [doc/protocol.md](doc/protocol.md).
+Profiles, car settings and race settings are kept in the browser: remember to export your profiles to back them up. The protocol is described in [doc/protocol.md](doc/protocol.md).
 
 ## Structure
 
 ```
-web/                    la page : React, TanStack Router, Vite
-  src/libs/powerbase/   le protocole BLE, les courbes, le chrono et la connexion Web Bluetooth (TS pur, testé)
-  src/modules/          common, track (connexion, courant, pace car, tours), tuning (réglages et profils), race (course), debug (trace), screen (écran allumé)
-  src/routes/           une page par fichier ; _app/route.tsx est le cadre
-  src/service-worker/   le service worker qui garde la page en cache, et le plugin Vite qui y écrit les fichiers du build
-  public/               le manifest et les icônes de l'app installée
-  server/               le serveur de debug, en Node : la page et la trace Bluetooth
-doc/protocol.md         le protocole BLE de la powerbase
-Dockerfile              image du serveur de debug
-.github/workflows/      tests à chaque PR ; l'image sur GHCR depuis main ; la page sur GitHub Pages à chaque version
+web/                    the page: React, TanStack Router, Vite
+  src/libs/powerbase/   the BLE protocol, the curves, the lap timer and the Web Bluetooth connection (pure TS, tested)
+  src/modules/          common, track (connection, power, pace car, laps), tuning (settings and profiles), race (race), debug (trace), screen (screen on)
+  src/routes/           one page per file; _app/route.tsx is the frame
+  src/service-worker/   the service worker that keeps the page in cache, and the Vite plugin that writes the build files into it
+  public/               the manifest and the icons of the installed app
+  server/               the debug server, in Node: the page and the Bluetooth trace
+doc/protocol.md         the BLE protocol of the powerbase
+Dockerfile              image of the debug server
+.github/workflows/      tests on each PR; the image on GHCR from main; the page on GitHub Pages on each release
 ```
 
-La connexion Bluetooth est créée une fois, au-dessus du routeur : changer de page ne la coupe pas.
+The Bluetooth connection is created once, above the router: changing page does not drop it.
 
-La version précédente, avec les profils gardés par un serveur Rust, est sur la branche `server-version`.
+The previous version, with profiles kept by a Rust server, is on the `server-version` branch.
 
-## Lancer en local
+## Run locally
 
-Le Web Bluetooth ne marche qu'en **https** ou sur **localhost**, avec Chrome ou Edge (ordi ou Android). Sur iPhone, il faut le navigateur Bluefy.
+Web Bluetooth only works over **https** or on **localhost**, with Chrome or Edge (desktop or Android). On iPhone, you need the Bluefy browser.
 
-Il faut Node 22.18+ :
+You need Node 22.18+:
 
 ```bash
 cd web
 npm ci
-npm run dev      # Vite, sur http://localhost:5173/
+npm run dev      # Vite, on http://localhost:5173/
 npm test
 ```
 
-`npm run build` construit la page dans `web/dist`, pour la racine d'un site. Pour un sous-dossier, comme sur GitHub Pages, `ARC_BASE=/arc-pro-tuner/ npm run build`.
+`npm run build` builds the page into `web/dist`, for the root of a site. For a subfolder, as on GitHub Pages, `ARC_BASE=/arc-pro-tuner/ npm run build`.
 
-### Mode debug : la trace Bluetooth
+### Debug mode: the Bluetooth trace
 
-Pour comprendre ce que la powerbase reçoit et envoie, la page peut tracer tout le trafic Bluetooth : chaque Command et
-profil écrits, chaque notification reçue (Throttle, Slot, Track et les autres), ce que la connexion a trouvé, le
-journal et les phases de la course.
+To understand what the powerbase receives and sends, the page can trace all the Bluetooth traffic: each Command and
+profile written, each notification received (Throttle, Slot, Track and the others), what the connection found, the
+log and the race phases.
 
-La trace part au **serveur de debug**, qui l'ajoute à un fichier. La page doit donc être servie par lui (ou par Vite, qui
-fait la même chose), pas par GitHub Pages.
+The trace goes to the **debug server**, which appends it to a file. So the page must be served by it (or by Vite, which
+does the same thing), not by GitHub Pages.
 
-1. Lancer le serveur avec `ARC_TRACE_FILE`, au choix :
-   - `ARC_TRACE_FILE=data/trace.log npm run dev` : Vite, la page à jour à chaque modification ;
-   - `npm run build && ARC_TRACE_FILE=data/trace.log npm run serve` : le serveur de debug, sur le port 8000 (variables
-     `HOST`, `PORT`, et `ARC_PAGE_DIR` pour le dossier de la page, `dist` par défaut) ;
-   - l'image Docker (plus bas), qui garde la trace dans `/data/trace.log`.
+1. Start the server with `ARC_TRACE_FILE`, either:
+   - `ARC_TRACE_FILE=data/trace.log npm run dev`: Vite, with the page updated on each change;
+   - `npm run build && ARC_TRACE_FILE=data/trace.log npm run serve`: the debug server, on port 8000 (variables
+     `HOST`, `PORT`, and `ARC_PAGE_DIR` for the page folder, `dist` by default);
+   - the Docker image (below), which keeps the trace in `/data/trace.log`.
 
-   Sans cette variable, aucune trace n'est gardée.
-2. Ouvrir la page avec `?debug` (par exemple `http://localhost:8000/?debug`). Le mode reste actif d'une visite à
-   l'autre ; `?debug=0` l'arrête.
-3. Un badge « Trace » apparaît dans l'en-tête. Quand quelque chose cloche sur la piste, appuyer sur **M** (ou sur le
-   badge) : un marqueur est posé dans la trace à ce moment-là.
+   Without this variable, no trace is kept.
+2. Open the page with `?debug` (for example `http://localhost:8000/?debug`). The mode stays on from one visit to the
+   next; `?debug=0` turns it off.
+3. A "Trace" badge appears in the header. When something goes wrong on the track, press **M** (or the
+   badge): a marker is put in the trace at that moment.
 
-La route de trace n'a pas d'authentification : ne lance le serveur de debug que sur un réseau de confiance. Il arrête
-d'écrire quand le fichier atteint 64 Mo.
+The trace route has no authentication: only run the debug server on a trusted network. It stops
+writing when the file reaches 64 MB.
 
-Chaque ligne commence par le temps en secondes depuis le chargement de la page, puis `tx` (envoyé) ou `rx` (reçu), la
-caractéristique et les octets en hexadécimal.
+Each line starts with the time in seconds since the page loaded, then `tx` (sent) or `rx` (received), the
+characteristic and the bytes in hexadecimal.
 
-## Installer l'app
+## Install the app
 
-Ouvrir la page en **https** (ou sur localhost), puis :
+Open the page over **https** (or on localhost), then:
 
-- Chrome ou Edge sur ordi : l'icône d'installation au bout de la barre d'adresse ;
-- Chrome sur Android : menu ⋮ → « Installer l'application » (ou « Ajouter à l'écran d'accueil ») ;
-- Safari sur iPhone : partager → « Sur l'écran d'accueil ». Le Web Bluetooth n'y marche pas : pour se connecter, il faut
-  toujours Bluefy.
+- Chrome or Edge on desktop: the install icon at the end of the address bar;
+- Chrome on Android: menu ⋮ → "Install app" (or "Add to Home screen");
+- Safari on iPhone: share → "Add to Home Screen". Web Bluetooth does not work there: to connect, you still
+  need Bluefy.
 
-Le service worker n'est enregistré que dans un build (GitHub Pages, `npm run serve`, l'image Docker), pas sous
-`npm run dev`. Il garde tous les fichiers de la page. Chaque page est demandée au serveur d'abord, et servie depuis le
-cache s'il ne répond pas en 3 s, s'il est injoignable ou s'il répond une erreur. Quand il répond, la page est donc toujours la
-dernière version. Le cache d'un nouveau build est prêt en arrière-plan, et pris une fois toutes les fenêtres de
-l'app fermées.
+The service worker is only registered in a build (GitHub Pages, `npm run serve`, the Docker image), not under
+`npm run dev`. It keeps all the page files. Each page is requested from the server first, and served from the
+cache if the server does not answer within 3 s, cannot be reached or answers with an error. So when it answers, the page is always the
+latest version. The cache of a new build is prepared in the background, and taken once all the windows of
+the app are closed.
 
-## Publier une version
+## Publish a release
 
-La page de GitHub Pages n'est publiée qu'à une version : un tag `v<version>`, qui doit être la `version` de
-`web/package.json` (la CI le vérifie, et ne publie ni la page ni l'image sinon). Le numéro s'affiche en bas de la page.
+The GitHub Pages page is only published on a release: a `v<version>` tag, which must match the `version` in
+`web/package.json` (CI checks it, and otherwise publishes neither the page nor the image). The number is shown at the bottom of the page.
 
-Une fois pour toutes, l'environnement `github-pages` doit accepter les tags `v*` (Settings → Environments →
-github-pages → Deployment branches and tags), sans quoi GitHub refuse le déploiement d'un tag :
+Once and for all, the `github-pages` environment must accept `v*` tags (Settings → Environments →
+github-pages → Deployment branches and tags), otherwise GitHub refuses to deploy a tag:
 
 ```bash
 gh api -X POST repos/4thlabs/arc-pro-tuner/environments/github-pages/deployment-branch-policies -f name='v*' -f type=tag
 ```
 
-1. Changer la version dans une PR : `npm version 0.6.0 --no-git-tag-version` dans `web/`, puis merger.
-2. Sur `main` à jour, créer la release :
+1. Change the version in a PR: `npm version 0.6.0 --no-git-tag-version` in `web/`, then merge.
+2. On an up-to-date `main`, create the release:
 
    ```bash
    gh release create v0.6.0 --generate-notes
    ```
 
-   Le tag lance la CI : tests, puis la page sur GitHub Pages et l'image taguée `0.6.0`.
+   The tag starts CI: tests, then the page on GitHub Pages and the image tagged `0.6.0`.
 
-## Docker : le serveur de debug
+## Docker: the debug server
 
 ```bash
 docker build -t arc-pro-tuner .
 docker run --rm -p 8000:80 -v arc-data:/data arc-pro-tuner
 ```
 
-L'image sert la page à la racine et garde la trace Bluetooth dans `/data/trace.log` : monte un volume sur `/data` pour
-la garder. Elle écoute sur le port 80 (variable `PORT`). La CI la construit à chaque PR, et la publie sur
-`ghcr.io/4thlabs/arc-pro-tuner`, pour amd64 et arm64 : depuis `main` (tags `latest` et `sha-…`), et à chaque version
-(tags `0.5.0` et `0.5`).
+The image serves the page at the root and keeps the Bluetooth trace in `/data/trace.log`: mount a volume on `/data` to
+keep it. It listens on port 80 (variable `PORT`). CI builds it on each PR, and publishes it to
+`ghcr.io/4thlabs/arc-pro-tuner`, for amd64 and arm64: from `main` (tags `latest` and `sha-…`), and on each release
+(tags `0.5.0` and `0.5`).
 
-Pour s'en servir depuis un téléphone, il faut la servir en **https** (le Web Bluetooth l'exige hors de localhost), par
-exemple derrière Traefik :
+To use it from a phone, it must be served over **https** (Web Bluetooth requires it outside localhost), for
+example behind Traefik:
 
 ```yaml
 services:
@@ -166,6 +166,6 @@ networks:
     external: true
 ```
 
-## Conseil de réglage
+## Tuning tip
 
-Laisse la puissance à 100 % et baisse plutôt le **max** du profil. La puissance coupe la courbe par le haut et la fin de course de la gâchette ne sert plus à rien, alors que le max resserre la courbe : on garde les 64 crans sur toute la course.
+Leave the power at 100% and lower the profile's **max** instead. The power cuts the curve from the top and the end of the trigger's travel becomes useless, while the max tightens the curve: you keep the 64 steps over the whole travel.

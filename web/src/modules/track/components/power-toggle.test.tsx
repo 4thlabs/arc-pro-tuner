@@ -41,12 +41,12 @@ describe("PowerToggle", () => {
   it("shows the power, and turns it the other way", async () => {
     const track = new FakeTrack();
     const button = renderToggle(track);
-    expect(button.textContent).toBe("○ Courant OFF");
+    expect(button.textContent).toBe("○ Power OFF");
     expect(button.getAttribute("aria-pressed")).toBe("false");
 
     await act(async () => void fireEvent.click(button));
     expect(track.state.powered).toBe(true);
-    expect(button.textContent).toBe("● Courant ON");
+    expect(button.textContent).toBe("● Power ON");
     expect(button.getAttribute("aria-pressed")).toBe("true");
 
     await act(async () => void fireEvent.click(button));
@@ -55,14 +55,14 @@ describe("PowerToggle", () => {
 
   it("shows the power the powerbase had on connecting", () => {
     const button = renderToggle(new FakeTrack({ powered: true }));
-    expect(button.textContent).toBe("● Courant ON");
+    expect(button.textContent).toBe("● Power ON");
   });
 
   it("sends the power off again while the power is locked", async () => {
-    const track = new FakeTrack({ powerLock: "Drapeau jaune" });
+    const track = new FakeTrack({ powerLock: "Yellow flag" });
     const button = renderToggle(track) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
-    expect(button.title).toBe("Drapeau jaune : cliquer pour renvoyer la coupure");
+    expect(button.title).toBe("Yellow flag: click to send the power cut again");
 
     await act(async () => void fireEvent.click(button));
     expect(track.sent).toEqual([false]);
@@ -71,7 +71,7 @@ describe("PowerToggle", () => {
   it("stops the track on a click when the last Command did not get through", async () => {
     const track = new FakeTrack({ powered: false, commandFailed: true });
     const button = renderToggle(track);
-    expect(button.textContent).toBe("⚠ Courant ?");
+    expect(button.textContent).toBe("⚠ Power ?");
 
     await act(async () => void fireEvent.click(button));
     expect(track.sent).toEqual([false]);
@@ -79,7 +79,7 @@ describe("PowerToggle", () => {
 
   it("does not tell the power while disconnected: the powerbase keeps the last Command", () => {
     const button = renderToggle(new FakeTrack({ status: "disconnected", powered: true })) as HTMLButtonElement;
-    expect(button.textContent).toBe("Courant ?");
+    expect(button.textContent).toBe("Power ?");
     expect(button.disabled).toBe(true);
   });
 });

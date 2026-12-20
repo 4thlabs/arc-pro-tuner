@@ -14,7 +14,7 @@ describe("CountdownOverlay", () => {
     rerender(<CountdownOverlay lights={null} greens={1} onCancel={() => {}} />);
     seen.push(screen.getByRole("img").getAttribute("aria-label") ?? "");
 
-    expect(seen).toEqual(["5 feux sur 5", "Feux verts : partez"]);
+    expect(seen).toEqual(["5 of 5 lights", "Green lights: go"]);
   });
 
   it("shows nothing when the lights are cancelled, even with all of them lit", () => {

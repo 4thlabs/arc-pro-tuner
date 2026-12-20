@@ -72,7 +72,7 @@ export class Powerbase {
     device.addEventListener("gattserverdisconnected", this.#onDisconnect);
 
     try {
-      if (!device.gatt) throw new Error("La powerbase n'a pas de serveur GATT");
+      if (!device.gatt) throw new Error("The powerbase has no GATT server");
       await this.#initialize(await device.gatt.connect());
       return { name: device.name, powered: await this.#readPowered() };
     } catch (error) {
@@ -95,7 +95,7 @@ export class Powerbase {
     if (this.#pendingCommand) return this.#pendingCommand;
     const write = this.#enqueue(() => {
       this.#pendingCommand = null;
-      if (!this.#command) throw new Error("Pas connecté");
+      if (!this.#command) throw new Error("Not connected");
       const packet = getPacket();
       this.#raw("tx", "Command", packet);
       return this.#command.writeValueWithResponse(packet);
@@ -106,7 +106,7 @@ export class Powerbase {
 
   sendProfile(carId: number, values: readonly number[]): Promise<unknown> {
     const characteristic = this.#profiles.get(carId);
-    if (!characteristic) return Promise.reject(new Error(`Profil ${carId} indisponible`));
+    if (!characteristic) return Promise.reject(new Error(`Profile ${carId} unavailable`));
     return this.#enqueue(async () => {
       for (const packet of encodeProfile(values)) {
         this.#raw("tx", `Profile${carId}`, packet);
@@ -131,7 +131,7 @@ export class Powerbase {
 
     this.#profiles.clear();
     this.#command = characteristics.get(UUID.command) ?? null;
-    if (!this.#command) throw new Error("Caractéristique Command (3B0A) introuvable");
+    if (!this.#command) throw new Error("Command characteristic (3B0A) not found");
 
     for (let carId = 1; carId <= CAR_COUNT; carId++) {
       const profile = characteristics.get(UUID.profile(carId));
@@ -139,13 +139,13 @@ export class Powerbase {
     }
     if (this.#profiles.size < CAR_COUNT) {
       const found = services.map((s) => s.uuid.slice(4, 8)).join(", ");
-      this.#emit("warning", `Profils introuvables (${this.#profiles.size}/6). Services vus : ${found}`);
+      this.#emit("warning", `Profiles not found (${this.#profiles.size}/6). Services seen: ${found}`);
     }
 
     await this.#subscribe(characteristics.get(UUID.throttle), "Throttle (3B09)", (view) =>
       this.#emit("throttle", decodeThrottle(view)),
     );
-    await this.#subscribe(characteristics.get(UUID.slot), "Slot (3B0B), pas de chrono", (view) =>
+    await this.#subscribe(characteristics.get(UUID.slot), "Slot (3B0B), no lap timing", (view) =>
       this.#emit("slot", decodeSlot(view)),
     );
     await this.#subscribe(characteristics.get(UUID.track), "Track (3B0C)", (view) =>
@@ -169,7 +169,7 @@ export class Powerbase {
     onValue: (view: DataView) => void,
   ) {
     if (!characteristic) {
-      this.#emit("warning", `Caractéristique ${name} introuvable`);
+      this.#emit("warning", `Characteristic ${name} not found`);
       return;
     }
     characteristic.addEventListener("characteristicvaluechanged", () => {

@@ -133,10 +133,10 @@ function drawCurve(
 
   ctx.fillStyle = GRAPH.label;
   ctx.font = "20px system-ui";
-  ctx.fillText("gâchette →", w - pad - 110, h - 4);
+  ctx.fillText("trigger →", w - pad - 110, h - 4);
   ctx.save();
   ctx.translate(16, pad + 70);
   ctx.rotate(-Math.PI / 2);
-  ctx.fillText("sortie", 0, 0);
+  ctx.fillText("output", 0, 0);
   ctx.restore();
 }

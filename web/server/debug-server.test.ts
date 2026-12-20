@@ -48,7 +48,7 @@ describe("the page", () => {
   it("answers a route of the page with index.html, and a missing file with a 404", async () => {
     const url = await start();
 
-    expect(await (await fetch(`${url}/course`)).text()).toBe("<html>page</html>");
+    expect(await (await fetch(`${url}/race`)).text()).toBe("<html>page</html>");
     expect(await (await fetch(`${url}/`)).text()).toBe("<html>page</html>");
     expect((await fetch(`${url}/assets/gone-1.js`)).status).toBe(404);
   });

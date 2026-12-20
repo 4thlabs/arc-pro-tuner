@@ -34,7 +34,7 @@ function TuningPage() {
     <>
       <div className="toolbar">
         <button type="button" disabled={!connected} onClick={() => void sendAll()}>
-          Envoyer les 6 profils
+          Send the 6 profiles
         </button>
         <ClearLapsButton />
         <TuningFileButtons />

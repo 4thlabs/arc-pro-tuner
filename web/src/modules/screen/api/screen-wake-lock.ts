@@ -96,7 +96,7 @@ export class ScreenWakeLock extends Store<ScreenWakeLockSnapshot> {
       // Refused, as when the battery saver is on: asked again once the page shows again, or at the next connection. A
       // refusal of a request the page was hidden or disconnected during is not kept: the next sync asks again.
       if (unwanted === this.#unwanted) this.#refused = true;
-      this.#log.add(`Écran allumé refusé : ${error instanceof Error ? error.message : String(error)}`, "error");
+      this.#log.add(`Screen wake lock refused: ${error instanceof Error ? error.message : String(error)}`, "error");
     } finally {
       this.#requesting = false;
     }

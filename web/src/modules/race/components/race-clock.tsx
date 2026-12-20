@@ -26,7 +26,7 @@ export function RaceClock() {
   return (
     <div className="race-clock">
       <b>{formatClock(left ?? elapsed)}</b>
-      <small>{left === null ? "temps de course" : "restant"}</small>
+      <small>{left === null ? "race time" : "left"}</small>
     </div>
   );
 }

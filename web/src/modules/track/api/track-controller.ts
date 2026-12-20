@@ -103,11 +103,11 @@ export class TrackController extends Store<TrackSnapshot> {
       // Command goes now, with the power as it was unless it is locked off.
       const on = powered && this.state.powerLock === null;
       this.#patch({ status: "connected", deviceName: name ?? "powerbase", powered: on });
-      this.#log.add(`Connecté à ${name ?? "la powerbase"} (courant ${on ? "ON" : "OFF"})`, "ok");
+      this.#log.add(`Connected to ${name ?? "the powerbase"} (power ${on ? "ON" : "OFF"})`, "ok");
       this.#send();
     } catch (error) {
       this.#patch({ status: "disconnected", deviceName: null });
-      this.#log.add(`Connexion : ${messageOf(error)}`, "error");
+      this.#log.add(`Connection: ${messageOf(error)}`, "error");
     }
   }
 
@@ -122,15 +122,15 @@ export class TrackController extends Store<TrackSnapshot> {
   async setPower(on: boolean) {
     const lock = this.state.powerLock;
     if (on && lock !== null) {
-      this.#log.add(`Courant ON refusé : ${lock}`, "error");
+      this.#log.add(`Power ON refused: ${lock}`, "error");
       return;
     }
     this.#patch({ powered: on });
     try {
       await this.#sendCommand();
-      this.#log.add(on ? "Courant ON" : "Courant OFF", "ok");
+      this.#log.add(on ? "Power ON" : "Power OFF", "ok");
     } catch (error) {
-      this.#log.add(`Courant ${on ? "ON" : "OFF"} non envoyé : ${messageOf(error)}`, "error");
+      this.#log.add(`Power ${on ? "ON" : "OFF"} not sent: ${messageOf(error)}`, "error");
     }
   }
 
@@ -172,16 +172,16 @@ export class TrackController extends Store<TrackSnapshot> {
   async sendProfile(carId: number, values: readonly number[]) {
     try {
       await this.#powerbase.sendProfile(carId, values);
-      this.#log.add(`Profil ${carId} envoyé`, "ok");
+      this.#log.add(`Profile ${carId} sent`, "ok");
     } catch (error) {
-      this.#log.add(`Profil ${carId} : ${messageOf(error)}`, "error");
+      this.#log.add(`Profile ${carId}: ${messageOf(error)}`, "error");
     }
   }
 
   clearLaps() {
     for (const timer of this.#timers) timer.clear();
     this.#patch({ laps: this.#timers.map((timer) => timer.laps) });
-    this.#log.add("Chronos remis à zéro");
+    this.#log.add("Lap times cleared");
   }
 
   // The power off stays in the racing state, every car with a power of 0 and no pace car. The no-power state would not
@@ -226,7 +226,7 @@ export class TrackController extends Store<TrackSnapshot> {
   }
 
   #send() {
-    this.#sendCommand().catch((error: unknown) => this.#log.add(`Commande : ${messageOf(error)}`, "error"));
+    this.#sendCommand().catch((error: unknown) => this.#log.add(`Command: ${messageOf(error)}`, "error"));
   }
 
   // Throttle notifications arrive many times per second: one state change per frame.
@@ -254,7 +254,7 @@ export class TrackController extends Store<TrackSnapshot> {
     const pass = timer?.pass(finish, (from, to) => this.#poweredAll(from, to));
     if (!timer || !pass) return;
     this.#patch({ laps: this.state.laps.map((laps, i) => (i === carId - 1 ? timer.laps : laps)) });
-    if (pass.lap) this.#log.add(`Voiture ${carId} : ${formatLap(pass.lap)} (voie ${pass.lane})`);
+    if (pass.lap) this.#log.add(`Car ${carId}: ${formatLap(pass.lap)} (lane ${pass.lane})`);
     if (!this.#poweredAll(pass.time, pass.time)) return;
     for (const listener of this.#passListeners) listener({ carId, time: pass.time });
   }
@@ -264,7 +264,7 @@ export class TrackController extends Store<TrackSnapshot> {
     for (const timer of this.#timers) timer.restart();
     this.#pendingThrottle = null;
     this.#patch({ status: "disconnected", deviceName: null, pace: sixOf(false), live: sixOf(null) });
-    this.#log.add("Powerbase déconnectée", "error");
+    this.#log.add("Powerbase disconnected", "error");
   }
 
   #powerChanged(on: boolean, now: number | null) {

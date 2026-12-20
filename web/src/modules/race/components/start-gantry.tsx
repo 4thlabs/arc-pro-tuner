@@ -14,7 +14,7 @@ type StartGantryProps = {
 export function StartGantry({ lit, total = PODS, go = false, big = false }: StartGantryProps) {
   return (
     <div className={big ? "gantry big" : "gantry"}>
-      <div className="gantry-bar" role="img" aria-label={go ? "Feux verts : partez" : `${lit} feux sur ${total}`}>
+      <div className="gantry-bar" role="img" aria-label={go ? "Green lights: go" : `${lit} of ${total} lights`}>
         {Array.from({ length: PODS }, (_, pod) => {
           const used = pod >= (PODS - total) / 2 && pod < (PODS + total) / 2;
           const on = used && pod - (PODS - total) / 2 < lit;
