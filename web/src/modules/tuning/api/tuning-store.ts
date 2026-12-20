@@ -23,6 +23,12 @@ export type DriveKey = "power" | "brake" | "paceSpeed";
 
 export type TuningState = { cars: readonly CarSettings[]; presets: UserPresets };
 
+/** What the tuning store uses of the personal storage: a fake in the tests can drive when the profiles come in. */
+export type TuningStorage = Pick<
+  PersonalStorage,
+  "profiles" | "setting" | "putProfile" | "deleteProfile" | "putSetting" | "watchProfiles"
+>;
+
 /** What the page read from the storage before it starts, unchecked. */
 export type TuningData = { profiles: readonly ProfileRecord[]; cars: unknown };
 
@@ -33,13 +39,18 @@ export type TuningData = { profiles: readonly ProfileRecord[]; cars: unknown };
  * presets are in the code, never stored.
  */
 export class TuningStore extends Store<TuningState> {
-  readonly #storage: PersonalStorage;
+  readonly #storage: TuningStorage;
   readonly #log: EventLog;
   readonly #stopWatching: () => void;
   /** A write failed: the next ones are not logged, the first error said it all. */
   #writeFailed = false;
+  /**
+   * The profiles this tab saved (a profile) or removed (null) that the storage has not shown back yet. The profiles
+   * that come in may have been read before the write landed: until they agree with it, this tab's change wins.
+   */
+  readonly #pending = new Map<string, Profile | null>();
 
-  constructor({ profiles, cars }: TuningData, storage: PersonalStorage, log: EventLog) {
+  constructor({ profiles, cars }: TuningData, storage: TuningStorage, log: EventLog) {
     const presets = presetsOf(profiles);
     super({ presets, cars: withKnownPresets(sanitizeCars(cars) ?? defaultCars(), presets) });
     this.#storage = storage;
@@ -115,7 +126,7 @@ export class TuningStore extends Store<TuningState> {
       presets: { ...this.state.presets, [name]: profile },
       cars: this.state.cars.map((c, i) => (i === carId - 1 ? { ...c, preset: USER_PRESET_PREFIX + name } : c)),
     });
-    this.#write(this.#storage.putProfile({ ...profile, name }));
+    this.#writeProfile(name, profile, this.#storage.putProfile({ ...profile, name }));
     this.#writeCars();
   }
 
@@ -123,7 +134,7 @@ export class TuningStore extends Store<TuningState> {
   deletePreset(name: string) {
     const { [name]: _removed, ...presets } = this.state.presets;
     this.setState({ presets, cars: withKnownPresets(this.state.cars, presets) });
-    this.#write(this.#storage.deleteProfile(name));
+    this.#writeProfile(name, null, this.#storage.deleteProfile(name));
     this.#writeCars();
   }
 
@@ -132,8 +143,28 @@ export class TuningStore extends Store<TuningState> {
     return Object.keys(this.state.presets).length > 0 || JSON.stringify(this.state.cars) !== DEFAULT_CARS_JSON;
   }
 
-  #takeProfiles(presets: UserPresets) {
+  #takeProfiles(read: UserPresets) {
+    const presets = { ...read };
+    for (const [name, profile] of this.#pending) {
+      const shown = Object.hasOwn(read, name) ? read[name] : undefined;
+      if (profile === null ? shown === undefined : sameProfile(shown, profile)) {
+        this.#pending.delete(name);
+      } else if (profile === null) {
+        delete presets[name];
+      } else {
+        presets[name] = profile;
+      }
+    }
     this.setState({ presets, cars: withKnownPresets(this.state.cars, presets) });
+  }
+
+  #writeProfile(name: string, profile: Profile | null, written: Promise<void>) {
+    this.#pending.set(name, profile);
+    // A write that failed will never show: the storage's profiles are right again.
+    this.#write(written.catch((error: unknown) => {
+      if (this.#pending.get(name) === profile) this.#pending.delete(name);
+      throw error;
+    }));
   }
 
   #updateCar(carId: number, update: (car: CarSettings) => CarSettings) {
@@ -156,6 +187,8 @@ export class TuningStore extends Store<TuningState> {
 }
 
 const DEFAULT_CARS_JSON = JSON.stringify(defaultCars());
+
+const sameProfile = (a: Profile | undefined, b: Profile) => a !== undefined && JSON.stringify(a) === JSON.stringify(b);
 
 const withKnownPresets = (cars: readonly CarSettings[], presets: UserPresets): CarSettings[] =>
   cars.map((car) => ({ ...car, preset: knownPreset(car.preset, presets) }));

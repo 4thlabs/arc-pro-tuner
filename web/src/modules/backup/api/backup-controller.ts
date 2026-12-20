@@ -63,9 +63,13 @@ export class BackupController extends Store<BackupState> {
     this.#imported = imported;
   }
 
-  /** Reads what the storage keeps, and asks for persistence if there is data. */
+  /**
+   * Reads what the storage keeps, then asks for persistence if there is data. An export or an import waits for the
+   * read, never for the request: Firefox asks the user, who may never answer.
+   */
   start(): Promise<void> {
     this.#started = this.#read();
+    void this.#started.then(() => this.#protect());
     return this.#started;
   }
 
@@ -80,9 +84,7 @@ export class BackupController extends Store<BackupState> {
       this.setState({ persistence, lastExportAt, hasData: this.#hasData() });
     } catch {
       // The page logged it when it read the settings.
-      return;
     }
-    await this.#protect();
   }
 
   /** The settings changed: there may be data to keep now. */
@@ -143,7 +145,7 @@ export class BackupController extends Store<BackupState> {
     }
     this.setState({ ...this.state, hasData: this.#hasData() });
     this.#log.add(`Import (${mode}): ${importSummary(data)}`, "ok");
-    await this.#protect();
+    void this.#protect();
   }
 
   #hasData() {

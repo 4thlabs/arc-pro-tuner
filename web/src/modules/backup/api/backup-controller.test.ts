@@ -142,4 +142,19 @@ describe("BackupController", () => {
 
     expect(backup.state).toMatchObject({ persistence: "persisted", lastExportAt: date });
   });
+
+  it("exports and imports while the browser still asks the user to keep the data", async () => {
+    // Firefox asks the user, who may never answer.
+    const asking: Persistence = { state: async () => "best-effort", request: () => new Promise(() => {}) };
+    const { storage, tuning, backup } = await createBackup({ persistence: asking });
+    await storage.putProfile({ name: "Dry", ...profile });
+    await tuning.reload();
+
+    await backup.start();
+    const exported = parseExport(await (await backup.createExport()).text());
+    await backup.importData(file({ presets: { Rain: profile } }), "merge");
+
+    expect(Object.keys(exported.presets)).toEqual(["Dry"]);
+    expect(Object.keys(tuning.state.presets).sort()).toEqual(["Dry", "Rain"]);
+  });
 });

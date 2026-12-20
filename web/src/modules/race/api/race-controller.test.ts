@@ -271,13 +271,22 @@ describe("RaceController", () => {
     expect(again.state.config).toMatchObject({ mode: "time", minutes: 8, laps: 2, cars: TWO_CARS });
   });
 
-  it("takes the settings of an import, checked, unless a race is on", () => {
+  it("takes the settings of an import, checked", () => {
     race.reloadConfig({ mode: "time", minutes: 500 });
-    expect(race.state.config).toMatchObject({ mode: "time", minutes: 120 });
 
-    race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
+    expect(race.state.config).toMatchObject({ mode: "time", minutes: 120 });
+  });
+
+  it("takes the settings imported during a race once it is over", () => {
     race.start();
-    race.reloadConfig({ mode: "time" });
+    race.reloadConfig({ mode: "time", minutes: 15, cars: TWO_CARS });
     expect(race.state.config.mode).toBe("laps");
+
+    race.stop();
+
+    expect(race.state.config).toMatchObject({ mode: "time", minutes: 15 });
+    race.reset();
+    race.setConfig({ minutes: 16 });
+    expect(kept.config).toMatchObject({ mode: "time", minutes: 16 });
   });
 });

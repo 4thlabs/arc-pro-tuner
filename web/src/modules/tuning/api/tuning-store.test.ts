@@ -1,9 +1,9 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProfile } from "#libs/powerbase";
-import { PersonalStorage } from "#libs/storage";
+import { PersonalStorage, type ProfileRecord } from "#libs/storage";
 import { EventLog } from "#modules/common/api/event-log.ts";
-import { CARS_SETTING, TuningStore } from "#modules/tuning/api/tuning-store.ts";
+import { CARS_SETTING, TuningStore, type TuningStorage } from "#modules/tuning/api/tuning-store.ts";
 
 const closing: { close(): void }[] = [];
 afterEach(() => {
@@ -149,5 +149,35 @@ describe("TuningStore", () => {
     const saved = await loadTuning(openStorage());
     saved.savePreset(1, "Rain");
     expect(saved.hasData()).toBe(true);
+  });
+
+  it("keeps a profile it saved when profiles read before the save come in", async () => {
+    const storage = openStorage();
+    // The profiles come in when the test says, as a read made before the save would.
+    let showProfiles = (_records: ProfileRecord[]) => {};
+    const watched: TuningStorage = {
+      profiles: () => storage.profiles(),
+      setting: (key) => storage.setting(key),
+      putProfile: (profile) => storage.putProfile(profile),
+      deleteProfile: (name) => storage.deleteProfile(name),
+      putSetting: (key, value) => storage.putSetting(key, value),
+      watchProfiles: (listener) => {
+        showProfiles = listener;
+        return () => {};
+      },
+    };
+    const tuning = new TuningStore({ profiles: [], cars: undefined }, watched, new EventLog());
+    tuning.savePreset(1, "Wet");
+
+    showProfiles([{ name: "Dry", max: 90 }]);
+
+    expect(Object.keys(tuning.state.presets).sort()).toEqual(["Dry", "Wet"]);
+    expect(tuning.state.cars[0]?.preset).toBe("user:Wet");
+
+    // Once the storage shows the save, another tab's removal is taken.
+    showProfiles(await storage.profiles());
+    showProfiles([]);
+    expect(tuning.state.presets).toEqual({});
+    expect(tuning.state.cars[0]?.preset).toBe("custom");
   });
 });

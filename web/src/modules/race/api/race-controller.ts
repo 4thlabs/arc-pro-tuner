@@ -117,6 +117,8 @@ export class RaceController extends Store<RaceState> {
   #raw: ({ time: number; epoch: number } | null)[] = sixOf(null);
   /** The latest pass on the timeline, in ticks, and when it came, on `timers.now()`. */
   #latest: { time: number; at: number } | null = null;
+  /** Settings imported during a race, taken when it ends: until then the race keeps its own. */
+  #importedConfig: RaceConfig | null = null;
 
   constructor(track: RaceTrack, log: EventLog, settings: RaceSettings, timers: RaceTimers = browserTimers) {
     const config = sanitizeConfig(asConfig(settings.config));
@@ -149,10 +151,11 @@ export class RaceController extends Store<RaceState> {
     this.#save(next);
   }
 
-  /** Settings an import wrote: taken unless a race is on (it keeps its own; the next visit reads them). */
+  /** Settings an import wrote: taken now, or once the race is over if one is on (it keeps its own until then). */
   reloadConfig(config: unknown) {
-    if (this.state.phase !== "setup") return;
-    this.#patch({ config: sanitizeConfig(asConfig(config)) });
+    const imported = sanitizeConfig(asConfig(config));
+    if (this.state.phase === "setup" || this.state.phase === "finished") this.#patch({ config: imported });
+    else this.#importedConfig = imported;
   }
 
   /** The lights, then green. The cars that do not race get no power. */
@@ -339,7 +342,8 @@ export class RaceController extends Store<RaceState> {
     this.#clearTimer();
     this.#elapsed = this.elapsed();
     this.#since = null;
-    this.#patch({ phase: "finished", lights: null });
+    this.#patch({ phase: "finished", lights: null, config: this.#importedConfig ?? this.state.config });
+    this.#importedConfig = null;
     void this.#track.setPower(false);
     this.#track.lockPower(null);
     this.#track.setEnabled(null);

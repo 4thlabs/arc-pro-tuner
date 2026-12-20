@@ -115,9 +115,10 @@ describe("the settings page", () => {
 
     await importFile(exportFile({ presets: { Rain: presetProfile("soft") }, cars }), "Merge");
 
-    await waitFor(() => expect(Object.keys(tuning.state.presets).sort()).toEqual(["Dry", "Rain"]));
+    // The message comes once the import is written and the page took it: the profiles may show before the cars.
+    await waitFor(() => expect(log.state[0]?.message).toBe("Import (merge): 1 profile(s), the settings of the 6 cars"));
+    expect(Object.keys(tuning.state.presets).sort()).toEqual(["Dry", "Rain"]);
     expect(tuning.state.cars[0]?.power).toBe(40);
-    expect(log.state[0]?.message).toBe("Import (merge): 1 profile(s), the settings of the 6 cars");
   });
 
   it("imports a file replacing: only its profiles and records stay", async () => {
