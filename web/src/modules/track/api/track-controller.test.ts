@@ -211,6 +211,30 @@ describe("TrackController", () => {
     expect(passes).toEqual([{ carId: 3, time: 2290 }]);
   });
 
+  it("places a change of the power when its Command is written, not when it is asked for", async () => {
+    powerbase.clock(900);
+    await track.setPower(true);
+    powerbase.pass(3, 1000);
+    // The power off waits behind another write, as the profiles: the track keeps its power meanwhile.
+    let write: () => void = () => {};
+    powerbase.sendCommand = (getPacket) =>
+      new Promise((resolve) => {
+        write = () => {
+          getPacket();
+          resolve();
+        };
+      });
+    powerbase.clock(1700);
+    const off = track.setPower(false);
+    powerbase.clock(1800);
+    write();
+    await off;
+    // Crossed at 1750, before the power off reached the powerbase: the lap counts.
+    powerbase.pass(3, 1750);
+
+    expect(track.state.laps[2]).toEqual([750]);
+  });
+
   it("tells when a Command did not reach the powerbase", async () => {
     powerbase.sendCommand = () => Promise.reject(new Error("GATT"));
     await track.setPower(true);

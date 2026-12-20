@@ -64,6 +64,11 @@ export class TrackController extends Store<TrackSnapshot> {
    * Several are kept: a pass is told up to 2 s late, after the power may have gone off and on again.
    */
   #powered: { since: number; until: number | null }[] = [];
+  /**
+   * The power of the last Command written, or read on connecting: what the powerbase runs. A change is placed on the
+   * clock when its Command is written, not when it is asked for, as the write may wait behind others.
+   */
+  #written = false;
 
   constructor(powerbase: Powerbase, log: EventLog, supported = Powerbase.supported) {
     super({
@@ -93,6 +98,7 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#patch({ status: "connecting" });
     try {
       const { name, powered } = await this.#powerbase.connect();
+      this.#wrote(powered);
       // The powerbase kept the last Command that reached it: one sent while the link was down never did. The page's
       // Command goes now, with the power as it was unless it is locked off.
       const on = powered && this.state.powerLock === null;
@@ -180,8 +186,10 @@ export class TrackController extends Store<TrackSnapshot> {
 
   // The power off stays in the racing state, every car with a power of 0 and no pace car. The no-power state would not
   // stop a car: there, the powerbase no longer sends the cars any order, and a car keeps the speed it last had.
-  #commandPacket = () =>
-    encodeCommand(
+  // Built when the write starts: the latest state goes, the merged calls' included.
+  #commandPacket = () => {
+    this.#wrote(this.state.powered);
+    return encodeCommand(
       CommandState.RACING,
       this.#cars.map((car, i) =>
         !this.state.powered || (this.#enabled && !this.#enabled[i])
@@ -189,6 +197,14 @@ export class TrackController extends Store<TrackSnapshot> {
           : { ...car, pace: this.state.pace[i] ?? false },
       ),
     );
+  };
+
+  /** The powerbase now runs the track with the power `on`. */
+  #wrote(on: boolean) {
+    if (on === this.#written) return;
+    this.#written = on;
+    this.#powerChanged(on);
+  }
 
   #sendCommand(): Promise<unknown> {
     if (!this.#powerbase.connected) return Promise.resolve();
@@ -272,7 +288,6 @@ export class TrackController extends Store<TrackSnapshot> {
   }
 
   #patch(patch: Partial<TrackSnapshot>) {
-    if (patch.powered !== undefined && patch.powered !== this.state.powered) this.#powerChanged(patch.powered);
     this.setState({ ...this.state, ...patch });
   }
 }
