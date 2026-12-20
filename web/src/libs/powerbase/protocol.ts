@@ -43,8 +43,24 @@ export const CommandState = {
 } as const;
 export type CommandState = (typeof CommandState)[keyof typeof CommandState];
 
-/** Whether the track has power in this race state. */
+/**
+ * Whether the powerbase passes the controllers on to the cars in this race state. In the others, it no longer sends the
+ * cars any order: the rails keep their power and each car keeps the last order it had, its speed included.
+ */
 export const isPoweredState = (state: number) => state >= CommandState.START && state <= CommandState.PAUSED;
+
+/**
+ * Whether a Command, as the powerbase gives it back, lets a car run: a powered state, and a car with some power or a
+ * pace car. The page's power off is the racing state with no power for any car, which stops the cars.
+ */
+export function isPoweredCommand(view: DataView): boolean {
+  if (view.byteLength < 1 + CAR_COUNT || !isPoweredState(view.getUint8(0))) return false;
+  for (let i = 0; i < CAR_COUNT; i++) {
+    const byte = view.getUint8(1 + i);
+    if ((byte & GHOST_BIT) !== 0 || (byte & TRIGGER_MAX) !== 0) return true;
+  }
+  return false;
+}
 
 /** What the Command sets for one car. */
 export type CarCommand = {

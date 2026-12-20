@@ -6,6 +6,7 @@ import {
   encodeCommand,
   LapTimer,
   Powerbase,
+  TICKS_PER_SECOND,
   type ThrottleState,
 } from "#libs/powerbase";
 import { Store } from "#libs/store";
@@ -23,6 +24,8 @@ export type TrackSnapshot = {
   deviceName: string | null;
   /** The track has power. */
   powered: boolean;
+  /** The last Command did not reach the powerbase: the track may not be as `powered` says. */
+  commandFailed: boolean;
   /** Why the power stays off whoever asks for it, as during a race's lights and yellow flags; null when it may go on. */
   powerLock: string | null;
   /** Car 1..6 runs as a pace car. */
@@ -35,6 +38,9 @@ export type TrackSnapshot = {
 
 /** A car crossed the finish line, at `time` on the powerbase clock, in ticks. */
 export type TrackPass = { carId: number; time: number };
+
+/** How many times with power the lap timers keep: those of the last seconds are enough. */
+const POWERED_KEPT = 16;
 
 const sixOf = <T>(value: T): T[] => Array.from({ length: CAR_COUNT }, () => value);
 
@@ -51,12 +57,25 @@ export class TrackController extends Store<TrackSnapshot> {
   readonly #passListeners = new Set<(pass: TrackPass) => void>();
   readonly #timers = Array.from({ length: CAR_COUNT }, () => new LapTimer());
   #pendingThrottle: ThrottleState | null = null;
+  /** The powerbase clock, in ticks, from the last Throttle notification, and when it came, in ms. */
+  #clock: { time: number; at: number } | null = null;
+  /**
+   * The last times the track had power, on the powerbase clock, `until` null while it has. A lap counts within one only.
+   * Several are kept: a pass is told up to 2 s late, after the power may have gone off and on again.
+   */
+  #powered: { since: number; until: number | null }[] = [];
+  /**
+   * The power of the last Command written, or read on connecting: what the powerbase runs. A change is placed on the
+   * clock when its Command is written, not when it is asked for, as the write may wait behind others.
+   */
+  #written = false;
 
   constructor(powerbase: Powerbase, log: EventLog, supported = Powerbase.supported) {
     super({
       status: supported ? "disconnected" : "unsupported",
       deviceName: null,
       powered: false,
+      commandFailed: false,
       powerLock: null,
       pace: sixOf(false),
       live: sixOf(null),
@@ -79,6 +98,7 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#patch({ status: "connecting" });
     try {
       const { name, powered } = await this.#powerbase.connect();
+      this.#wrote(powered, this.#clockNow());
       // The powerbase kept the last Command that reached it: one sent while the link was down never did. The page's
       // Command goes now, with the power as it was unless it is locked off.
       const on = powered && this.state.powerLock === null;
@@ -164,11 +184,12 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#log.add("Chronos remis à zéro");
   }
 
-  // The no-power state alone does not stop a car whose trigger is held: without power, every car also gets a power of
-  // 0 and no pace car.
+  // The power off stays in the racing state, every car with a power of 0 and no pace car. The no-power state would not
+  // stop a car: there, the powerbase no longer sends the cars any order, and a car keeps the speed it last had.
+  // Built when the write starts: the latest state goes, the merged calls' included.
   #commandPacket = () =>
     encodeCommand(
-      this.state.powered ? CommandState.RACING : CommandState.NO_POWER,
+      CommandState.RACING,
       this.#cars.map((car, i) =>
         !this.state.powered || (this.#enabled && !this.#enabled[i])
           ? { ...car, power: 0, pace: false }
@@ -176,8 +197,32 @@ export class TrackController extends Store<TrackSnapshot> {
       ),
     );
 
+  /** The powerbase runs the track with the power `on` since `at`, on its clock: a Command with it was written. */
+  #wrote(on: boolean, at: number | null) {
+    if (on === this.#written) return;
+    this.#written = on;
+    this.#powerChanged(on, at);
+  }
+
+  // The power a write carries, and the clock when it starts, count once it succeeded: a failed write changed nothing.
+  // Merged calls share the write of the first, whose packet alone is built.
   #sendCommand(): Promise<unknown> {
-    return this.#powerbase.connected ? this.#powerbase.sendCommand(this.#commandPacket) : Promise.resolve();
+    if (!this.#powerbase.connected) return Promise.resolve();
+    let written: { on: boolean; at: number | null } | null = null;
+    const packet = () => {
+      written = { on: this.state.powered, at: this.#clockNow() };
+      return this.#commandPacket();
+    };
+    return this.#powerbase.sendCommand(packet).then(
+      () => {
+        if (written) this.#wrote(written.on, written.at);
+        if (this.state.commandFailed) this.#patch({ commandFailed: false });
+      },
+      (error: unknown) => {
+        this.#patch({ commandFailed: true });
+        throw error;
+      },
+    );
   }
 
   #send() {
@@ -186,6 +231,11 @@ export class TrackController extends Store<TrackSnapshot> {
 
   // Throttle notifications arrive many times per second: one state change per frame.
   #onThrottle(state: ThrottleState) {
+    // The clock went back: the powerbase restarted it. The times of the power changes were on the old one.
+    if (this.#clock && state.timestamp < this.#clock.time) {
+      this.#powered = this.state.powered ? [{ since: Number.NEGATIVE_INFINITY, until: null }] : [];
+    }
+    this.#clock = { time: state.timestamp, at: performance.now() };
     if (!this.#pendingThrottle) {
       requestAnimationFrame(() => {
         if (this.#pendingThrottle) this.#patch({ live: this.#pendingThrottle.cars });
@@ -195,12 +245,17 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#pendingThrottle = state;
   }
 
+  // With the power off, the powerbase clock runs on, as the page stays in the racing state: a car put back on the track
+  // by hand over the line makes no lap, and no lap spans a change of the power. The race does not get such a pass
+  // either, as during its yellow flags. A pass is told up to 2 s late (each car's Slot comes every 1.8 s): it is placed by
+  // its own time on the powerbase clock, not by when it is told.
   #onPass(carId: number, finish: [number, number]) {
     const timer = this.#timers[carId - 1];
-    const pass = timer?.pass(finish);
+    const pass = timer?.pass(finish, (from, to) => this.#poweredAll(from, to));
     if (!timer || !pass) return;
     this.#patch({ laps: this.state.laps.map((laps, i) => (i === carId - 1 ? timer.laps : laps)) });
     if (pass.lap) this.#log.add(`Voiture ${carId} : ${formatLap(pass.lap)} (voie ${pass.lane})`);
+    if (!this.#poweredAll(pass.time, pass.time)) return;
     for (const listener of this.#passListeners) listener({ carId, time: pass.time });
   }
 
@@ -210,6 +265,31 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#pendingThrottle = null;
     this.#patch({ status: "disconnected", deviceName: null, pace: sixOf(false), live: sixOf(null) });
     this.#log.add("Powerbase déconnectée", "error");
+  }
+
+  #powerChanged(on: boolean, now: number | null) {
+    // With no clock to place the change on, the next pass starts a new lap, whenever it was.
+    if (now === null) for (const timer of this.#timers) timer.restart();
+    if (on) {
+      this.#powered = [...this.#powered, { since: now ?? Number.NEGATIVE_INFINITY, until: null }].slice(-POWERED_KEPT);
+    } else {
+      const last = this.#powered.at(-1);
+      if (last?.until === null) last.until = now ?? Number.NEGATIVE_INFINITY;
+    }
+  }
+
+  /** Whether the track had power from `from` to `to`, on the powerbase clock. */
+  #poweredAll(from: number, to: number): boolean {
+    return this.#powered.some(({ since, until }) => from >= since && (until === null || to <= until));
+  }
+
+  /**
+   * The powerbase clock now, in ticks: the last Throttle's, which come every 300 ms, and the time since. Null before the
+   * first, or while the clock stands at 0.
+   */
+  #clockNow(): number | null {
+    if (!this.#clock?.time) return null;
+    return this.#clock.time + Math.round(((performance.now() - this.#clock.at) * TICKS_PER_SECOND) / 1000);
   }
 
   #patch(patch: Partial<TrackSnapshot>) {

@@ -37,6 +37,11 @@ class FakePowerbase extends Powerbase {
   pass(carId: number, time: number) {
     this.emit("slot", { sequence: 0, carId, finish: [time, 0], pit: [0, 0] });
   }
+
+  /** A Throttle notification: the powerbase clock is at `timestamp`. */
+  clock(timestamp: number) {
+    this.emit("throttle", { sequence: 0, timestamp, digital: true, picVersion: 0, baseVersion: 0, cars: [] });
+  }
 }
 
 let powerbase: FakePowerbase;
@@ -57,13 +62,15 @@ describe("TrackController", () => {
     expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([3, 63, 0x80 | 19]);
   });
 
-  it("gives every car a power of 0 and no pace car when the power is off", async () => {
+  // In the no-power state, the powerbase no longer sends the cars any order, and a running car keeps its speed: the power
+  // off stays in the racing state, where a power of 0 stops the cars.
+  it("stops every car when the power is off: the racing state, a power of 0 and no pace car", async () => {
     track.setCars(Array.from({ length: 6 }, () => ({ power: 100, brake: 0, paceSpeed: 30 })));
     await track.setPower(true);
     track.setPace(2, true);
     await track.setPower(false);
 
-    expect(powerbase.commands.at(-1)?.slice(0, 7)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(powerbase.commands.at(-1)?.slice(0, 7)).toEqual([3, 0, 0, 0, 0, 0, 0]);
   });
 
   it("sends the Command only when the power, the brake or the pace speed changed", () => {
@@ -91,7 +98,8 @@ describe("TrackController", () => {
     expect(track.state.pace).toEqual([false, false, false, false, false, false]);
   });
 
-  it("counts laps from the passes", () => {
+  it("counts laps from the passes", async () => {
+    await track.setPower(true);
     powerbase.pass(3, 1000);
     powerbase.pass(3, 1650);
     powerbase.pass(3, 2290);
@@ -116,11 +124,11 @@ describe("TrackController", () => {
     track.lockPower("Drapeau jaune");
     await track.setPower(true);
     expect(track.state.powered).toBe(false);
-    expect(powerbase.commands.at(-1)?.[0]).toBe(0);
+    expect(powerbase.commands.at(-1)?.slice(0, 2)).toEqual([3, 0]);
 
     track.lockPower(null);
     await track.setPower(true);
-    expect(powerbase.commands.at(-1)?.[0]).toBe(3);
+    expect(powerbase.commands.at(-1)?.slice(0, 2)).toEqual([3, 63]);
   });
 
   it("sends its Command on a reconnection, the power off if it is locked", async () => {
@@ -137,10 +145,126 @@ describe("TrackController", () => {
     await track.connect();
 
     expect(track.state.powered).toBe(false);
-    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([3, 0, 0]);
   });
 
-  it("tells each pass on the line, with its time", () => {
+  it("counts no lap with the power off, nor across a change of the power", async () => {
+    await track.setPower(true);
+    powerbase.pass(3, 1000);
+    powerbase.pass(3, 1650);
+    await track.setPower(false);
+    // Pushed over the line by hand, the powerbase clock running on.
+    powerbase.pass(3, 9000);
+    powerbase.pass(3, 9700);
+    await track.setPower(true);
+    powerbase.pass(3, 20000);
+    powerbase.pass(3, 20640);
+
+    expect(track.state.laps[2]).toEqual([650, 640]);
+  });
+
+  it("places a pass told late by its time on the powerbase clock, not by when it is told", async () => {
+    powerbase.clock(900);
+    await track.setPower(true);
+    powerbase.pass(3, 1000);
+    powerbase.pass(3, 1650);
+    powerbase.clock(2300);
+    await track.setPower(false);
+    // Crossed at 2290 with the power on, told after the power off: the lap counts.
+    powerbase.pass(3, 2290);
+    // Pushed over the line at 5000 with the power off, told after the power on at 5050: it starts a new lap.
+    powerbase.clock(5050);
+    await track.setPower(true);
+    powerbase.pass(3, 5000);
+    powerbase.pass(3, 5700);
+    powerbase.pass(3, 6340);
+
+    expect(track.state.laps[2]).toEqual([650, 640, 640]);
+  });
+
+  it("counts a lap told late when the power went off and on again meanwhile", async () => {
+    powerbase.clock(900);
+    await track.setPower(true);
+    powerbase.pass(3, 1000);
+    powerbase.clock(1700);
+    await track.setPower(false);
+    powerbase.clock(1750);
+    await track.setPower(true);
+    // Crossed at 1650, with the power on from 900 to 1700.
+    powerbase.pass(3, 1650);
+
+    expect(track.state.laps[2]).toEqual([650]);
+  });
+
+  it("does not tell the passes made with the power off, but those told late from before it", async () => {
+    const passes: unknown[] = [];
+    track.onPass((pass) => passes.push(pass));
+    powerbase.clock(900);
+    await track.setPower(true);
+    powerbase.clock(2300);
+    await track.setPower(false);
+    // Crossed at 2290, told after the power off: the race gets it.
+    powerbase.pass(3, 2290);
+    // Put back on the track by hand over the line, with the power off: the race does not get it.
+    powerbase.pass(4, 4000);
+
+    expect(passes).toEqual([{ carId: 3, time: 2290 }]);
+  });
+
+  it("places a change of the power when its Command is written, not when it is asked for", async () => {
+    powerbase.clock(900);
+    await track.setPower(true);
+    powerbase.pass(3, 1000);
+    // The power off waits behind another write, as the profiles: the track keeps its power meanwhile.
+    let write: () => void = () => {};
+    powerbase.sendCommand = (getPacket) =>
+      new Promise((resolve) => {
+        write = () => {
+          getPacket();
+          resolve();
+        };
+      });
+    powerbase.clock(1700);
+    const off = track.setPower(false);
+    powerbase.clock(1800);
+    write();
+    await off;
+    // Crossed at 1750, before the power off reached the powerbase: the lap counts.
+    powerbase.pass(3, 1750);
+
+    expect(track.state.laps[2]).toEqual([750]);
+  });
+
+  it("keeps the power the powerbase runs when a Command fails, and places a retry when it succeeds", async () => {
+    const passes: unknown[] = [];
+    track.onPass((pass) => passes.push(pass));
+    powerbase.clock(900);
+    const sendCommand = powerbase.sendCommand.bind(powerbase);
+    powerbase.sendCommand = () => Promise.reject(new Error("GATT"));
+    await track.setPower(true);
+    // The power on did not get through: a car crossing meanwhile ran with no power.
+    powerbase.pass(3, 1000);
+    expect(passes).toEqual([]);
+
+    powerbase.sendCommand = sendCommand;
+    powerbase.clock(1100);
+    await track.setPower(true);
+    powerbase.pass(3, 1200);
+    expect(passes).toEqual([{ carId: 3, time: 1200 }]);
+  });
+
+  it("tells when a Command did not reach the powerbase", async () => {
+    powerbase.sendCommand = () => Promise.reject(new Error("GATT"));
+    await track.setPower(true);
+    expect(track.state.commandFailed).toBe(true);
+
+    powerbase.sendCommand = () => Promise.resolve();
+    await track.setPower(false);
+    expect(track.state.commandFailed).toBe(false);
+  });
+
+  it("tells each pass on the line, with its time", async () => {
+    await track.setPower(true);
     const passes: unknown[] = [];
     track.onPass((pass) => passes.push(pass));
     powerbase.pass(4, 500);

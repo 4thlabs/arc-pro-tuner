@@ -10,6 +10,8 @@ export type LapPass = { time: number; lane: 1 | 2; lap: number | null };
  */
 export class LapTimer {
   #lastPass: number | null = null;
+  /** The next pass starts a new lap: no lap is measured to it. */
+  #fresh = false;
   #laps: number[] = [];
 
   /** The laps, in ticks, oldest first. A new array after each change. */
@@ -17,23 +19,31 @@ export class LapTimer {
     return this.#laps;
   }
 
-  /** A new pass from a Slot packet's finish times. Returns null if nothing changed. */
-  pass(finish: readonly [number, number]): LapPass | null {
+  /**
+   * A new pass from a Slot packet's finish times. Returns null if nothing changed. `measured` tells whether the time from
+   * the previous pass to this one, on the powerbase clock, makes a lap: when it does not, this pass starts a new lap.
+   */
+  pass(finish: readonly [number, number], measured: (from: number, to: number) => boolean = () => true): LapPass | null {
     const time = Math.max(...finish);
     if (!time || time === this.#lastPass) return null;
     const lane = finish[0] === time ? 1 : 2;
     const previous = this.#lastPass;
+    const fresh = this.#fresh;
     this.#lastPass = time;
-    // First pass seen, or the powerbase clock restarted: no previous pass to measure from.
-    if (previous === null || time < previous) return { time, lane, lap: null };
+    this.#fresh = false;
+    // First pass seen, a restart, or the powerbase clock restarted: no previous pass to measure from.
+    if (previous === null || fresh || time < previous || !measured(previous, time)) return { time, lane, lap: null };
     const lap = time - previous;
     this.#laps = [...this.#laps, lap];
     return { time, lane, lap };
   }
 
-  /** Forget the last pass, so the next one starts a new lap (after a reconnection). */
+  /**
+   * The next pass starts a new lap, after a reconnection or a change of the power. The last pass is still known, so that
+   * Slot telling it again is not taken for a new one.
+   */
   restart() {
-    this.#lastPass = null;
+    this.#fresh = true;
   }
 
   clear() {

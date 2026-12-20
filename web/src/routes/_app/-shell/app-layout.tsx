@@ -3,7 +3,7 @@ import { LogPanel } from "#modules/common/components/log-panel.tsx";
 import { TraceBadge } from "#modules/debug/components/trace-badge.tsx";
 import { ScreenOnBadge } from "#modules/screen/components/screen-on-badge.tsx";
 import { ConnectionControls } from "#modules/track/components/connection-controls.tsx";
-import { PowerButtons } from "#modules/track/components/power-buttons.tsx";
+import { PowerToggle } from "#modules/track/components/power-toggle.tsx";
 import { UnsupportedBanner } from "#modules/track/components/unsupported-banner.tsx";
 import { ServerVersion } from "#routes/_app/-shell/server-version.tsx";
 
@@ -25,7 +25,7 @@ export function AppLayout() {
         <ScreenOnBadge />
         <TraceBadge />
         <div className="spacer" />
-        <PowerButtons />
+        <PowerToggle />
       </header>
       <UnsupportedBanner />
       <Outlet />

@@ -7,6 +7,7 @@ import {
   decodeTrack,
   encodeCommand,
   encodeProfile,
+  isPoweredCommand,
   isPoweredState,
   percentToMultiplier,
 } from "./protocol.ts";
@@ -92,5 +93,20 @@ describe("decodeTrack", () => {
 describe("isPoweredState", () => {
   it("is true from the start to the pause", () => {
     expect([0, 1, 2, 3, 4, 5].map(isPoweredState)).toEqual([false, false, true, true, true, false]);
+  });
+});
+
+describe("isPoweredCommand", () => {
+  const command = (...bytes: number[]) => view([...bytes, ...Array(20 - bytes.length).fill(0)]);
+
+  it("is true in a powered state with a car that has power, or a pace car", () => {
+    expect(isPoweredCommand(command(3, 0x39, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f))).toBe(true);
+    expect(isPoweredCommand(command(3, 0, 0, 0x80))).toBe(true);
+  });
+
+  it("is false in the page's power off, the racing state with no power, and in the no-power states", () => {
+    expect(isPoweredCommand(command(3, 0, 0, 0, 0, 0, 0))).toBe(false);
+    expect(isPoweredCommand(command(0, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f, 0x3f))).toBe(false);
+    expect(isPoweredCommand(command(0))).toBe(false);
   });
 });

@@ -47,6 +47,7 @@ button.go { background: #173527; border-color: #2b6b4c; }
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
 .status-dot.on { background: var(--ok); }
 .spacer { flex: 1; }
+.power { min-width: 10em; }
 .trace-badge { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #c0392b; color: #ff6b5b; background: transparent; }
 .screen-on { display: flex; color: var(--accent); }
 .trace-badge.failed { border-color: var(--mute); color: var(--mute); }
