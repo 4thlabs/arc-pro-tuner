@@ -43,13 +43,13 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
     <section className="race-setup">
       <div className="race-hero">
         <StartGantry lit={0} />
-        <h2>Nouvelle course</h2>
+        <h2>New race</h2>
       </div>
 
       <div className="race-format">
         <div className="segmented">
-          {mode("laps", "Au tour")}
-          {mode("time", "Au temps")}
+          {mode("laps", "Laps")}
+          {mode("time", "Time")}
         </div>
         <label className="race-length">
           <input
@@ -59,11 +59,11 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
             value={config[length]}
             onChange={(event) => race.setConfig({ [length]: Number(event.target.value) })}
           />
-          {config.mode === "laps" ? "tours" : "minutes"}
+          {config.mode === "laps" ? "laps" : "minutes"}
         </label>
       </div>
 
-      <h3>Grille de départ</h3>
+      <h3>Starting grid</h3>
 
       <div className="race-cars">
         {CAR_IDS.map((carId) => {
@@ -78,11 +78,11 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
                 }
               />
               <span className="name">
-                Voiture {carId}
+                Car {carId}
                 <small>{color.name}</small>
               </span>
               <span className={present[carId - 1] ? "plug on" : "plug"}>
-                {present[carId - 1] ? "manette branchée" : "pas de manette"}
+                {present[carId - 1] ? "controller plugged in" : "no controller"}
               </span>
             </label>
           );
@@ -94,17 +94,17 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
           type="button"
           className="primary start"
           disabled={!connected || !config.cars.some(Boolean)}
-          title={connected ? undefined : "Connecte d'abord la powerbase"}
+          title={connected ? undefined : "Connect the powerbase first"}
           onClick={() => {
             unlockAudio();
             race.start();
           }}
         >
-          Départ
+          Start
         </button>
         <LightsTest />
       </div>
-      {!connected && <p className="hint-line">Connecte la powerbase pour lancer la course.</p>}
+      {!connected && <p className="hint-line">Connect the powerbase to start the race.</p>}
     </section>
   );
 }

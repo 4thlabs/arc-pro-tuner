@@ -7,9 +7,8 @@ export function UnsupportedBanner() {
 
   return (
     <div className="unsupported">
-      Web Bluetooth n'est pas disponible ici. Ouvre la page dans <b>Chrome</b> ou <b>Edge</b> (Android, Windows, macOS,
-      ChromeOS), servie en <b>https://</b> ou depuis <b>localhost</b>. Sur iPhone/iPad, utilise le navigateur{" "}
-      <b>Bluefy</b>.
+      Web Bluetooth is not available here. Open the page in <b>Chrome</b> or <b>Edge</b> (Android, Windows, macOS,
+      ChromeOS), served over <b>https://</b> or from <b>localhost</b>. On iPhone/iPad, use the <b>Bluefy</b> browser.
     </div>
   );
 }

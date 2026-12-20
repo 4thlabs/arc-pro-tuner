@@ -123,10 +123,10 @@ describe("OfflineCache", () => {
     await cache.install();
     deploy("v2");
 
-    expect(await text(cache.respond(page("/course")))).toBe("/course v2");
+    expect(await text(cache.respond(page("/race")))).toBe("/race v2");
 
     server("down");
-    expect(await text(cache.respond(page("/course")))).toBe("/index.html v1");
+    expect(await text(cache.respond(page("/race")))).toBe("/index.html v1");
 
     server("502");
     expect(await text(cache.respond(page("/")))).toBe("/index.html v1");
@@ -162,10 +162,10 @@ describe("OfflineCache", () => {
     const { caches, cache, server } = setup();
     await cache.install();
     const newer = await caches.open("arc-page-/#2");
-    newer.files.set("/assets/course-new2.js", "course v2");
+    newer.files.set("/assets/race-new2.js", "race v2");
     server("down");
 
-    expect(await text(cache.respond(new Request(`${ORIGIN}/assets/course-new2.js`)))).toBe("course v2");
+    expect(await text(cache.respond(new Request(`${ORIGIN}/assets/race-new2.js`)))).toBe("race v2");
     expect(await text(cache.respond(new Request(`${ORIGIN}/assets/index-abc1.js`)))).toBe("/assets/index-abc1.js v1");
   });
 
@@ -202,7 +202,7 @@ describe("OfflineCache", () => {
     expect([...(caches.caches.get("arc-page-/arc-pro-tuner/#1")?.files.keys() ?? [])][0]).toBe(
       "/arc-pro-tuner/.arc-installed",
     );
-    expect(await text(cache.respond(page("/arc-pro-tuner/course")))).toBe("/arc-pro-tuner/index.html v1");
+    expect(await text(cache.respond(page("/arc-pro-tuner/race")))).toBe("/arc-pro-tuner/index.html v1");
     expect(cache.respond(new Request(`${ORIGIN}/arc-pro-tuner/api/health`))).toBeNull();
     expect(cache.respond(new Request(`${ORIGIN}/api/health`))).not.toBeNull();
   });

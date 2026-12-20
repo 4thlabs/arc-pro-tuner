@@ -9,16 +9,16 @@ import { standings } from "#modules/race/helpers/standings.ts";
 import { useRace, useRaceState } from "#modules/race/hooks/use-race.ts";
 import { useTrackState } from "#modules/track/hooks/use-track.ts";
 
-export const Route = createFileRoute("/_app/course")({
+export const Route = createFileRoute("/_app/race")({
   component: RacePage,
 });
 
 const BANNERS = {
-  countdown: "Attention au départ…",
-  racing: "Course",
-  yellow: "Drapeau jaune",
-  finishing: "Dernier tour",
-  finished: "Course terminée",
+  countdown: "Get ready…",
+  racing: "Race",
+  yellow: "Yellow flag",
+  finishing: "Last lap",
+  finished: "Race over",
 } as const;
 
 /** A race: its setup, then the lights, the clock, the standings and the flags. */
@@ -39,7 +39,7 @@ function RacePage() {
   const rows = standings(race.cars, race.config.cars);
   const leaderLaps = rows[0]?.laps ?? 0;
   const lapInfo =
-    race.config.mode === "laps" ? `Tour ${Math.min(leaderLaps + 1, race.config.laps)} / ${race.config.laps}` : null;
+    race.config.mode === "laps" ? `Lap ${Math.min(leaderLaps + 1, race.config.laps)} / ${race.config.laps}` : null;
 
   return (
     <main className="race">

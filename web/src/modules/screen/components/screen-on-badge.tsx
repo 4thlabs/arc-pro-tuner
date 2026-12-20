@@ -7,8 +7,8 @@ export function ScreenOnBadge() {
     <span
       className="screen-on"
       role="img"
-      aria-label="Écran maintenu allumé"
-      title="Écran maintenu allumé tant que la powerbase est connectée"
+      aria-label="Screen kept on"
+      title="Screen kept on while the powerbase is connected"
     >
       <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
         <circle cx="12" cy="12" r="4.5" fill="currentColor" />

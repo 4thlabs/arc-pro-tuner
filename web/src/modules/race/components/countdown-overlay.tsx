@@ -11,12 +11,12 @@ type CountdownOverlayProps = {
   lights: Lights | null;
   /** How many times the lights went green: a new value shows GO. Lights that go out with no new value were cancelled. */
   greens: number;
-  /** Called on "Annuler". */
+  /** Called on "Cancel". */
   onCancel: () => void;
 };
 
 /**
- * The countdown over the whole screen: the gantry, a beep for each red light, then all green and "GO !" a moment. The
+ * The countdown over the whole screen: the gantry, a beep for each red light, then all green and "GO!" a moment. The
  * sounds are set ahead from the lights' plan, so that they are heard with the lights and not after them.
  */
 export function CountdownOverlay({ lights, greens, onCancel }: CountdownOverlayProps) {
@@ -49,7 +49,7 @@ export function CountdownOverlay({ lights, greens, onCancel }: CountdownOverlayP
       <StartGantry lit={lights?.lit ?? 0} total={lights?.total ?? go ?? 5} go={go !== null} big />
       {lights && (
         <button type="button" className="cancel" onClick={onCancel}>
-          Annuler
+          Cancel
         </button>
       )}
     </div>

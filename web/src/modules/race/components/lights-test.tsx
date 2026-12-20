@@ -45,7 +45,7 @@ export function LightsTest() {
   return (
     <>
       <button type="button" onClick={run}>
-        Tester les feux
+        Test the lights
       </button>
       <CountdownOverlay
         lights={lights}

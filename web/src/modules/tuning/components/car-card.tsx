@@ -31,17 +31,17 @@ export function CarCard({ carId, live, laps, connected, pace, onPaceChange, onSe
   const present = live?.present ?? false;
   const controller =
     live && present
-      ? `gâchette ${live.trigger}/${TRIGGER_MAX}${live.brake ? " · FREIN" : ""}${live.lane ? " · VOIE" : ""}`
-      : "manette absente";
+      ? `trigger ${live.trigger}/${TRIGGER_MAX}${live.brake ? " · BRAKE" : ""}${live.lane ? " · LANE" : ""}`
+      : "no controller";
 
   return (
     <section className="card" style={{ "--car": color.css } as CSSProperties}>
       <div className="card-head">
         <h2>
-          Voiture {carId} · {color.name}
+          Car {carId} · {color.name}
         </h2>
-        <span className="version">{live && present ? `manette v${live.controllerVersion}` : "—"}</span>
-        <IconButton label="Envoyer le profil à la powerbase" icon="send" disabled={!connected} onClick={onSendProfile} />
+        <span className="version">{live && present ? `controller v${live.controllerVersion}` : "—"}</span>
+        <IconButton label="Send the profile to the powerbase" icon="send" disabled={!connected} onClick={onSendProfile} />
       </div>
       <div className="live">
         <i style={{ width: `${((present ? (live?.trigger ?? 0) : 0) / TRIGGER_MAX) * 100}%` }} />
@@ -50,14 +50,14 @@ export function CarCard({ carId, live, laps, connected, pace, onPaceChange, onSe
       <LapSummary laps={laps} />
 
       <SliderRow
-        label="Puissance"
+        label="Power"
         value={car.power}
         limits={LIMITS.power}
         format={percent}
         onChange={(value) => tuning.setDrive(carId, "power", value)}
       />
       <SliderRow
-        label="Frein"
+        label="Brake"
         value={car.brake}
         limits={LIMITS.brake}
         onChange={(value) => tuning.setDrive(carId, "brake", value)}
@@ -69,13 +69,13 @@ export function CarCard({ carId, live, laps, connected, pace, onPaceChange, onSe
             className={pace ? "pace on" : "pace"}
             disabled={!connected}
             aria-pressed={pace}
-            title="La powerbase fait rouler la voiture seule, à la vitesse réglée"
+            title="The powerbase drives the car on its own, at the set speed"
             onClick={() => onPaceChange(!pace)}
           >
             Pace car
           </button>
         }
-        title="Vitesse de la pace car"
+        title="Pace car speed"
         value={car.paceSpeed}
         limits={LIMITS.paceSpeed}
         format={percent}
@@ -92,13 +92,13 @@ export function CarCard({ carId, live, laps, connected, pace, onPaceChange, onSe
 
       <PresetRow carId={carId} />
       <SliderRow
-        label="Zone morte"
+        label="Dead zone"
         value={car.deadzone}
         limits={LIMITS.deadzone}
         onChange={(value) => tuning.setCurve(carId, "deadzone", value)}
       />
       <SliderRow
-        label="Départ"
+        label="Start"
         value={car.start}
         limits={LIMITS.start}
         format={percent}
@@ -112,8 +112,8 @@ export function CarCard({ carId, live, laps, connected, pace, onPaceChange, onSe
         onChange={(value) => tuning.setCurve(carId, "max", value)}
       />
       <SliderRow
-        label="Courbe"
-        title="< 1 : réponse vive en début de gâchette · > 1 : début plus progressif. Tu peux aussi dessiner sur le graphe."
+        label="Curve"
+        title="< 1: sharp response early in the trigger · > 1: gentler start. You can also draw on the graph."
         value={car.curve}
         limits={LIMITS.curve}
         format={(value) => value.toFixed(2)}

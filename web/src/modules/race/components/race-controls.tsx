@@ -35,7 +35,7 @@ export function RaceControls() {
     return (
       <div className="race-controls">
         <button type="button" className="primary" onClick={() => race.reset()}>
-          Nouvelle course
+          New race
         </button>
       </div>
     );
@@ -45,15 +45,15 @@ export function RaceControls() {
     <div className="race-controls">
       {phase === "yellow" ? (
         <button type="button" className="go big" onClick={() => race.resume()}>
-          Reprendre (espace)
+          Resume (space)
         </button>
       ) : (
         <button type="button" className="yellow big" onClick={() => race.yellowFlag()}>
-          Drapeau jaune (espace)
+          Yellow flag (space)
         </button>
       )}
       <button type="button" className="danger" onClick={() => race.stop()}>
-        Arrêter la course
+        Stop the race
       </button>
     </div>
   );

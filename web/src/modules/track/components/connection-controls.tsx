@@ -1,10 +1,10 @@
 import { useTrack, useTrackState } from "#modules/track/hooks/use-track.ts";
 
 const STATUS_LABEL = {
-  unsupported: "Bluetooth indisponible",
-  disconnected: "Déconnecté",
-  connecting: "Connexion…",
-  connected: "Connecté",
+  unsupported: "Bluetooth unavailable",
+  disconnected: "Disconnected",
+  connecting: "Connecting…",
+  connected: "Connected",
 } as const;
 
 /** Connect, disconnect, and the state of the link. */
@@ -22,14 +22,14 @@ export function ConnectionControls() {
         disabled={status !== "disconnected"}
         onClick={() => void track.connect()}
       >
-        Connecter
+        Connect
       </button>
       <button type="button" disabled={!connected} onClick={() => track.disconnect()}>
-        Déconnecter
+        Disconnect
       </button>
       <div className="status">
         <div className={connected ? "status-dot on" : "status-dot"} />
-        <span>{connected ? `Connecté : ${deviceName}` : STATUS_LABEL[status]}</span>
+        <span>{connected ? `Connected: ${deviceName}` : STATUS_LABEL[status]}</span>
       </div>
     </>
   );

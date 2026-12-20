@@ -23,7 +23,7 @@ export const exportFileName = (now = new Date()) => `arc-tuner-${now.toISOString
 export function parseExport(text: string): { presets: UserPresets; cars: CarSettings[] | null } {
   const data: unknown = JSON.parse(text);
   if (!data || typeof data !== "object" || (data as { format?: unknown }).format !== EXPORT_FORMAT) {
-    throw new Error("ce n'est pas un export ARC Pro Tuner");
+    throw new Error("not an ARC Pro Tuner export");
   }
   const { presets, cars } = data as { presets?: unknown; cars?: unknown };
   return { presets: sanitizePresets(presets), cars: sanitizeCars(cars) };

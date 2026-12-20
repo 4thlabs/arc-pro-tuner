@@ -17,9 +17,9 @@ export function AppLayout() {
         </h1>
         <nav>
           <Link to="/" activeOptions={{ exact: true }}>
-            Profils
+            Profiles
           </Link>
-          <Link to="/course">Course</Link>
+          <Link to="/race">Race</Link>
         </nav>
         <ConnectionControls />
         <ScreenOnBadge />

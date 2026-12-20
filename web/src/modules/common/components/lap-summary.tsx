@@ -15,13 +15,13 @@ export function LapSummary({ laps }: { laps: readonly number[] }) {
     <>
       <div className="laps">
         <span>
-          {laps.length} tour{laps.length > 1 ? "s" : ""}
+          {laps.length} lap{laps.length > 1 ? "s" : ""}
         </span>
         <span>
-          dernier <b>{formatLap(laps.at(-1))}</b>
+          last <b>{formatLap(laps.at(-1))}</b>
         </span>
         <span>
-          meilleur <b>{formatLap(best)}</b>
+          best <b>{formatLap(best)}</b>
         </span>
       </div>
       <ol className="lap-list">

@@ -2,11 +2,11 @@ import type { CurveSettings } from "#libs/powerbase";
 
 /** The built-in curves. */
 export const PRESETS = {
-  linear: { label: "Linéaire (d'usine)", deadzone: 0, start: 0, max: 100, curve: 1 },
-  soft: { label: "Doux", deadzone: 2, start: 5, max: 85, curve: 1.4 },
-  verySoft: { label: "Très doux", deadzone: 3, start: 5, max: 70, curve: 1.8 },
-  punchy: { label: "Nerveux", deadzone: 0, start: 10, max: 100, curve: 0.7 },
-  beginner: { label: "Débutant", deadzone: 3, start: 5, max: 50, curve: 1.3 },
+  linear: { label: "Linear (factory)", deadzone: 0, start: 0, max: 100, curve: 1 },
+  soft: { label: "Soft", deadzone: 2, start: 5, max: 85, curve: 1.4 },
+  verySoft: { label: "Very soft", deadzone: 3, start: 5, max: 70, curve: 1.8 },
+  punchy: { label: "Punchy", deadzone: 0, start: 10, max: 100, curve: 0.7 },
+  beginner: { label: "Beginner", deadzone: 3, start: 5, max: 50, curve: 1.3 },
 } satisfies Record<string, CurveSettings & { label: string }>;
 
 export type BuiltInPreset = keyof typeof PRESETS;
