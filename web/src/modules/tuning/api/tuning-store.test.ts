@@ -56,6 +56,25 @@ describe("TuningStore", () => {
     expect(Object.keys(reloaded.state.presets)).toEqual(["Lent"]);
   });
 
+  it("keeps the profiles another tab saved, and takes them when it says so", () => {
+    const one = new TuningStore(localStorage);
+    const two = new TuningStore(localStorage);
+    one.savePreset(1, "Pluie");
+    two.setDrive(2, "power", 80);
+    two.savePreset(3, "Sec");
+    two.importData({ presets: {}, cars: null });
+
+    expect(Object.keys(new TuningStore(localStorage).state.presets).sort()).toEqual(["Pluie", "Sec"]);
+    expect(Object.keys(one.state.presets)).toEqual(["Pluie"]);
+    one.storageChanged("arc-tuner/presets/v1");
+    expect(Object.keys(one.state.presets).sort()).toEqual(["Pluie", "Sec"]);
+
+    two.deletePreset("Pluie");
+    one.storageChanged("arc-tuner/presets/v1");
+    expect(Object.keys(one.state.presets)).toEqual(["Sec"]);
+    expect(one.state.cars[0]?.preset).toBe("custom");
+  });
+
   it("reads the profiles the first page kept, under the same key", () => {
     localStorage.setItem("arc-tuner/presets/v1", JSON.stringify({ Pluie: { max: 60 } }));
     localStorage.setItem("arc-tuner/settings/v1", JSON.stringify({ cars: [{ preset: "user:Pluie" }, { preset: "user:Vif" }, {}, {}, {}, {}] }));

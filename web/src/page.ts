@@ -33,6 +33,11 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   const trace = new TraceRecorder(powerbase, log, race);
   if (debugFlag(storage, globalThis.location?.search ?? "")) trace.start();
 
+  // The profiles another tab saved or removed.
+  globalThis.addEventListener?.("storage", (event: StorageEvent) => {
+    if (event.storageArea === storage) tuning.storageChanged(event.key);
+  });
+
   // The Command carries the power, the brake and the pace speed of the settings: sent again when they change.
   track.setCars(tuning.drives());
   tuning.subscribe(() => track.setCars(tuning.drives()));
