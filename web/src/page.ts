@@ -5,6 +5,7 @@ import { EventLog } from "#modules/common/api/event-log.ts";
 import { TraceRecorder } from "#modules/debug/api/trace-recorder.ts";
 import { debugFlag } from "#modules/debug/helpers/debug-flag.ts";
 import { RaceController } from "#modules/race/api/race-controller.ts";
+import { ScreenWakeLock } from "#modules/screen/api/screen-wake-lock.ts";
 import { TrackController } from "#modules/track/api/track-controller.ts";
 import { TuningStore } from "#modules/tuning/api/tuning-store.ts";
 import { createPageRouter } from "#router.ts";
@@ -28,6 +29,8 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   const track = new TrackController(powerbase, log);
   const tuning = new TuningStore(storage);
   const race = new RaceController(track, log, storage);
+  // The screen stays on while the powerbase is connected.
+  const screen = new ScreenWakeLock(track, log);
   // Debug mode (`?debug`): the Bluetooth trace goes to the server, which keeps it if started with ARC_TRACE_FILE.
   const trace = new TraceRecorder(powerbase, log, race);
   if (debugFlag(storage, globalThis.location?.search ?? "")) trace.start();
@@ -37,5 +40,5 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   tuning.subscribe(() => track.setCars(tuning.drives()));
 
   const router = createPageRouter({ queryClient }, history);
-  return { queryClient, log, track, tuning, race, trace, router };
+  return { queryClient, log, track, tuning, race, trace, screen, router };
 }
