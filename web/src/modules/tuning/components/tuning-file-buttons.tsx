@@ -23,17 +23,30 @@ export function TuningFileButtons() {
   };
 
   const importFile = async (file: File) => {
+    let imported: ReturnType<typeof parseExport>;
     try {
-      const imported = parseExport(await file.text());
-      // The profiles go to the server first: a file it refuses changes nothing.
-      await Promise.all(Object.entries(imported.presets).map(([name, profile]) => saveProfile(name, profile)));
-      tuning.importData(imported);
-      void queryClient.invalidateQueries({ queryKey: profilesQuery().queryKey });
-      const count = Object.keys(imported.presets).length;
-      log.add(`Import : ${count} profil(s)${imported.cars ? " et réglages des 6 voitures" : ""}`, "ok");
+      imported = parseExport(await file.text());
     } catch (error) {
-      log.add(`Import impossible : ${error instanceof Error ? error.message : String(error)}`, "error");
+      log.add(`Import impossible : ${messageOf(error)}`, "error");
+      return;
     }
+    // The profiles go to the server first. Each is saved on its own: when one fails, the others may be saved all the
+    // same, so the server's profiles are read again in any case, and the cars change only if all of them were.
+    const entries = Object.entries(imported.presets);
+    const results = await Promise.allSettled(entries.map(([name, profile]) => saveProfile(name, profile)));
+    void queryClient.invalidateQueries({ queryKey: profilesQuery().queryKey });
+    const failed = results.flatMap((result, i) => (result.status === "rejected" ? [[entries[i]?.[0], result.reason]] : []));
+    if (failed.length > 0) {
+      const [name, reason] = failed[0] ?? [];
+      log.add(
+        `Import partiel : ${entries.length - failed.length} profil(s) sur ${entries.length} enregistré(s), ` +
+          `réglages des voitures non appliqués (« ${name} » : ${messageOf(reason)})`,
+        "error",
+      );
+      return;
+    }
+    tuning.importData(imported);
+    log.add(`Import : ${entries.length} profil(s)${imported.cars ? " et réglages des 6 voitures" : ""}`, "ok");
   };
 
   return (
@@ -63,3 +76,5 @@ export function TuningFileButtons() {
     </>
   );
 }
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

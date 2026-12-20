@@ -2,7 +2,8 @@ import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppProviders } from "#app-providers.tsx";
-import { presetProfile } from "#modules/tuning/helpers/car-settings.ts";
+import { defaultCars, presetProfile } from "#modules/tuning/helpers/car-settings.ts";
+import { exportJson } from "#modules/tuning/helpers/export-file.ts";
 import { createPage } from "#page.ts";
 
 type Saved = Record<string, unknown>;
@@ -109,6 +110,21 @@ describe("the settings page", () => {
 
     await waitFor(() => expect(localStorage.getItem("arc-tuner/presets/v1")).toBeNull());
     expect(server.saved.Pluie).toMatchObject({ max: 60 });
+  });
+
+  it("reads the server's profiles again after an import it took only in part, and leaves the cars", async () => {
+    const server = fakeServer({}, ["Pluie"]);
+    const { tuning, log } = await renderPage();
+    const cars = defaultCars().map((car) => ({ ...car, power: 40 }));
+    const file = new File([exportJson(cars, { Pluie: presetProfile("soft"), Sec: presetProfile("punchy") })], "x.json");
+
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+
+    await waitFor(() => expect(Object.keys(tuning.state.presets)).toEqual(["Sec"]));
+    expect(server.saved).toHaveProperty("Sec");
+    expect(tuning.state.cars[0]?.power).not.toBe(40);
+    expect(log.state.at(-1)?.message).toMatch(/^Import partiel : 1 profil\(s\) sur 2/);
   });
 
   it("keeps a car's profile from this browser while the server refuses it", async () => {

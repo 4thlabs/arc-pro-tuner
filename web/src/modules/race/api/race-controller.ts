@@ -94,6 +94,8 @@ export class RaceController extends Store<RaceState> {
   #timer: unknown = null;
   /** The phase that green brings back: racing, or finishing after a yellow flag. */
   #resumeTo: "racing" | "finishing" = "racing";
+  /** The race went green once: a countdown after that is a restart. */
+  #raced = false;
   /** The race clock, in ms, without the yellow flags: what ran before `#since`, and since when it runs. */
   #elapsed = 0;
   #since: number | null = null;
@@ -116,10 +118,13 @@ export class RaceController extends Store<RaceState> {
     this.#timers = timers;
 
     track.onPass(({ carId, time }) => this.#onPass(carId, time));
-    // Power cut or connection lost during the race: a yellow flag, the clock stops.
+    // Power cut or connection lost during the race: a yellow flag, the clock stops. Lost during the lights: they stop,
+    // and wait for the powerbase.
     track.subscribe(() => {
-      const running = this.state.phase === "racing" || this.state.phase === "finishing";
+      const { phase } = this.state;
+      const running = phase === "racing" || phase === "finishing";
       if (running && (!track.state.powered || !track.connected)) this.yellowFlag();
+      else if (phase === "countdown" && !track.connected) this.#holdCountdown();
     });
   }
 
@@ -143,6 +148,7 @@ export class RaceController extends Store<RaceState> {
     this.#elapsed = 0;
     this.#since = null;
     this.#resumeTo = "racing";
+    this.#raced = false;
     this.#epoch = 0;
     this.#offset = 0;
     this.#raw = sixOf(null);
@@ -150,7 +156,7 @@ export class RaceController extends Store<RaceState> {
     this.#patch({ cars: newCars(), finishOrder: [] });
     this.#track.setEnabled(config.cars);
     this.#log.add(config.mode === "laps" ? `Course en ${config.laps} tours` : `Course de ${config.minutes} min`, "ok");
-    this.#countdown(START_LIGHTS, START_HOLD_MS.min + this.#timers.random() * (START_HOLD_MS.max - START_HOLD_MS.min));
+    this.#startLights();
   }
 
   /** Yellow flag: no power, the clock stops. During the restart's lights, they start again. */
@@ -172,10 +178,15 @@ export class RaceController extends Store<RaceState> {
     this.#log.add("Drapeau jaune", "error");
   }
 
-  /** After a yellow flag: 3 lights, then green. */
+  /** After a yellow flag: 3 lights, then green; the 5 of the start if the race never went green. */
   resume() {
     if (this.state.phase !== "yellow") return;
-    this.#countdown(RESTART_LIGHTS, LIGHT_MS);
+    if (!this.#track.connected) {
+      this.#log.add("Reprise impossible : powerbase déconnectée", "error");
+      return;
+    }
+    if (this.#raced) this.#countdown(RESTART_LIGHTS, LIGHT_MS);
+    else this.#startLights();
   }
 
   /** Ends the race now: no power, the standings as they are. */
@@ -190,6 +201,20 @@ export class RaceController extends Store<RaceState> {
     if (this.state.phase !== "finished") this.stop();
     this.#patch({ phase: "setup", lights: null, cars: newCars(), finishOrder: [] });
     this.#elapsed = 0;
+  }
+
+  /** The start's 5 lights, the green a random while after the last: nobody can guess it. */
+  #startLights() {
+    this.#countdown(START_LIGHTS, START_HOLD_MS.min + this.#timers.random() * (START_HOLD_MS.max - START_HOLD_MS.min));
+  }
+
+  /** The powerbase is gone during the lights: they stop, the power stays off, Reprendre starts them again. */
+  #holdCountdown() {
+    this.#clearTimer();
+    // The phase first: the track's change would bring the race back here while it is still counting down.
+    this.#patch({ phase: "yellow", lights: null });
+    this.#track.lockPower("Powerbase déconnectée");
+    this.#log.add("Powerbase déconnectée : départ suspendu", "error");
   }
 
   #countdown(total: number, holdMs: number) {
@@ -212,6 +237,8 @@ export class RaceController extends Store<RaceState> {
 
   #green() {
     this.#timer = null;
+    if (!this.#track.connected) return this.#holdCountdown();
+    this.#raced = true;
     const first = this.#elapsed === 0;
     this.#since = this.#timers.now();
     // The track has power before the race says it runs: the race takes a running track without power for a cut, and

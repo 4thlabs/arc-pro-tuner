@@ -37,6 +37,12 @@ class FakeTrack extends Store<{ powered: boolean; powerLock: string | null }> im
     return () => {};
   }
 
+  /** The link drops or comes back. */
+  setConnected(connected: boolean) {
+    this.connected = connected;
+    this.setState({ ...this.state });
+  }
+
   pass(carId: number, time: number) {
     for (const listener of this.#passListeners) listener({ carId, time });
   }
@@ -202,6 +208,24 @@ describe("RaceController", () => {
     track.pass(1, 1000);
 
     expect(race.state.cars[0]?.passes).toEqual([1000]);
+  });
+
+  it("stops the lights when the powerbase is gone, and starts them again once it is back", () => {
+    race.start();
+    timers.advance(2000);
+    track.setConnected(false);
+    expect(race.state).toMatchObject({ phase: "yellow", lights: null });
+
+    timers.advance(10_000);
+    race.resume();
+    expect(race.state.phase).toBe("yellow");
+
+    track.setConnected(true);
+    race.resume();
+    expect(race.state.lights).toMatchObject({ total: 5 });
+    toGreen();
+    expect(race.state.phase).toBe("racing");
+    expect(track.state.powered).toBe(true);
   });
 
   it("raises the yellow flag when the power is cut from elsewhere", () => {
