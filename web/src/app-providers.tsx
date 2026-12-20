@@ -2,6 +2,8 @@ import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { EventLog } from "#modules/common/api/event-log.ts";
 import { EventLogContext } from "#modules/common/hooks/use-event-log.ts";
+import type { TraceRecorder } from "#modules/debug/api/trace-recorder.ts";
+import { TraceContext } from "#modules/debug/hooks/use-trace.ts";
 import type { RaceController } from "#modules/race/api/race-controller.ts";
 import { RaceContext } from "#modules/race/hooks/use-race.ts";
 import type { TrackController } from "#modules/track/api/track-controller.ts";
@@ -16,16 +18,19 @@ type AppProvidersProps = {
   track: TrackController;
   tuning: TuningStore;
   race: RaceController;
+  trace: TraceRecorder;
 };
 
-/** What every page reads beside the router: the query client, the journal, the track, the settings and the race. */
-export function AppProviders({ children, queryClient, log, track, tuning, race }: AppProvidersProps) {
+/** What every page reads beside the router: the query client, the journal, the track, the settings, the race and the trace. */
+export function AppProviders({ children, queryClient, log, track, tuning, race, trace }: AppProvidersProps) {
   return (
     <QueryClientProvider client={queryClient}>
       <EventLogContext value={log}>
         <TrackContext value={track}>
           <TuningContext value={tuning}>
-            <RaceContext value={race}>{children}</RaceContext>
+            <RaceContext value={race}>
+              <TraceContext value={trace}>{children}</TraceContext>
+            </RaceContext>
           </TuningContext>
         </TrackContext>
       </EventLogContext>

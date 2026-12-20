@@ -1,5 +1,6 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import { LogPanel } from "#modules/common/components/log-panel.tsx";
+import { TraceBadge } from "#modules/debug/components/trace-badge.tsx";
 import { ConnectionControls } from "#modules/track/components/connection-controls.tsx";
 import { PowerButtons } from "#modules/track/components/power-buttons.tsx";
 import { UnsupportedBanner } from "#modules/track/components/unsupported-banner.tsx";
@@ -20,6 +21,7 @@ export function AppLayout() {
           <Link to="/course">Course</Link>
         </nav>
         <ConnectionControls />
+        <TraceBadge />
         <div className="spacer" />
         <PowerButtons />
       </header>

@@ -47,6 +47,8 @@ button.go { background: #173527; border-color: #2b6b4c; }
 .status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--bad); }
 .status-dot.on { background: var(--ok); }
 .spacer { flex: 1; }
+.trace-badge { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid #c0392b; color: #ff6b5b; background: transparent; }
+.trace-badge.failed { border-color: var(--mute); color: var(--mute); }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; padding: 16px 16px 0; }
 .cars {
   display: grid; gap: 14px; padding: 16px;

@@ -1,5 +1,6 @@
 //! Serves the api, and the page when `ARC_PAGE_DIR` names its build. The profiles are kept in
-//! `$ARC_DATA_DIR/profiles.json`, `./data` unless set.
+//! `$ARC_DATA_DIR/profiles.json`, `./data` unless set. With `ARC_TRACE_FILE` set, the page in debug mode
+//! (`?debug`) appends its Bluetooth trace to that file.
 
 use std::path::PathBuf;
 
@@ -14,6 +15,11 @@ async fn main() -> std::io::Result<()> {
     let data =
         std::env::var_os("ARC_DATA_DIR").map_or_else(|| PathBuf::from("data"), PathBuf::from);
     let profiles = arc_server::ProfileStore::open(data.join("profiles.json")).await?;
+    let mut app = arc_server::App::new(profiles);
+    if let Some(trace) = std::env::var_os("ARC_TRACE_FILE") {
+        println!("Bluetooth trace in {}", PathBuf::from(&trace).display());
+        app = app.with_trace(trace);
+    }
 
     // The image sets ARC_PAGE_DIR to the page Vite built. `cargo quoll dev` does not: Vite serves the page there, and
     // proxies `/api` here.
@@ -24,9 +30,6 @@ async fn main() -> std::io::Result<()> {
 
     println!("ARC Pro Tuner on http://{host}:{port}/");
     server
-        .serve(
-            format!("{host}:{port}"),
-            arc_server::router(arc_server::App::new(profiles)),
-        )
+        .serve(format!("{host}:{port}"), arc_server::router(app))
         .await
 }

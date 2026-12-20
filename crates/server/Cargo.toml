@@ -17,6 +17,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 arc-api = { workspace = true, features = ["client"] }
+reqwest = { version = "0.13", default-features = false }
 tempfile.workspace = true
 
 [lints]
