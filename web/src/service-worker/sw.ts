@@ -11,8 +11,6 @@ type FetchEvent = ExtendableEvent & { readonly request: Request; respondWith(res
 type ServiceWorkerScope = {
   readonly location: Location;
   readonly caches: CacheStorage;
-  readonly clients: { claim(): Promise<void> };
-  skipWaiting(): Promise<void>;
   fetch(request: Request): Promise<Response>;
   addEventListener(type: "install" | "activate", listener: (event: ExtendableEvent) => void): void;
   addEventListener(type: "fetch", listener: (event: FetchEvent) => void): void;
@@ -26,13 +24,15 @@ const cache = new OfflineCache(__PAGE_BUILD__, {
   origin: scope.location.origin,
 });
 
-// A new version takes over at once, the pages already open included: the page is fetched from the server first anyway.
+// A new version waits for the pages of the old one to close, as their routes load files the old cache alone may still
+// hold: no `skipWaiting`, no `clients.claim`. A page is fetched from the server first anyway, so it is up to date while
+// the server answers.
 scope.addEventListener("install", (event) => {
-  event.waitUntil(cache.install().then(() => scope.skipWaiting()));
+  event.waitUntil(cache.install());
 });
 
 scope.addEventListener("activate", (event) => {
-  event.waitUntil(cache.activate().then(() => scope.clients.claim()));
+  event.waitUntil(cache.activate());
 });
 
 scope.addEventListener("fetch", (event) => {

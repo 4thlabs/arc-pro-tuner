@@ -12,6 +12,11 @@ class FakeTrack extends Store<{ status: ConnectionStatus }> {
   set(status: ConnectionStatus) {
     this.setState({ status });
   }
+
+  /** A change of the track that leaves the connection as it is, as a throttle notification. */
+  touch() {
+    this.setState({ ...this.state });
+  }
 }
 
 /** A sentinel the test, as the browser, can let go. */
@@ -122,13 +127,18 @@ describe("ScreenWakeLock", () => {
     expect(screen.state.held).toBe(false);
   });
 
-  it("logs a refusal, and tries again at the next change", async () => {
+  it("logs a refusal once, and asks again when the page shows again", async () => {
     const { track, log, wakeLock, document, screen } = setup();
     wakeLock.refusal = new Error("battery saver");
     track.set("connected");
     await settle();
     expect(screen.state.held).toBe(false);
     expect(log.state[0]?.message).toBe("Écran allumé refusé : battery saver");
+
+    // The track changes at each throttle notification: the refusal is not asked again.
+    for (let i = 0; i < 5; i++) track.touch();
+    await settle();
+    expect(log.state).toHaveLength(1);
 
     wakeLock.refusal = null;
     document.show(false);

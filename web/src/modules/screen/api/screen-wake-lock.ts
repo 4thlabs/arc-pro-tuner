@@ -34,6 +34,8 @@ export class ScreenWakeLock extends Store<ScreenWakeLockSnapshot> {
   readonly #document: Visibility;
   #sentinel: WakeLockSentinel | null = null;
   #requesting = false;
+  /** The lock was refused while it was wanted: asked again only once it is no longer wanted, then wanted again. */
+  #refused = false;
 
   constructor(
     connection: Connection,
@@ -59,10 +61,15 @@ export class ScreenWakeLock extends Store<ScreenWakeLockSnapshot> {
     return this.#connection.state.status === "connected" && this.#document.visibilityState === "visible";
   }
 
-  /** Takes the lock, or lets it go, as the connection and the page's visibility now want. */
+  /**
+   * Takes the lock, or lets it go, as the connection and the page's visibility now want. Called at each change of the
+   * track, many times a second while the controllers send their throttle: a refusal is not asked again each time.
+   */
   #sync() {
-    if (this.#wanted && !this.#sentinel) void this.#request();
-    if (!this.#wanted && this.#sentinel) this.#release();
+    const wanted = this.#wanted;
+    if (!wanted) this.#refused = false;
+    if (wanted && !this.#sentinel && !this.#refused) void this.#request();
+    if (!wanted && this.#sentinel) this.#release();
   }
 
   async #request() {
@@ -80,7 +87,9 @@ export class ScreenWakeLock extends Store<ScreenWakeLockSnapshot> {
       this.#sentinel = sentinel;
       this.setState({ held: true });
     } catch (error) {
-      // Refused, as when the battery saver is on, or the page was hidden meanwhile: tried again at the next change.
+      // Refused, as when the battery saver is on, or the page was hidden meanwhile: asked again once the page shows
+      // again, or at the next connection.
+      this.#refused = true;
       this.#log.add(`Écran allumé refusé : ${error instanceof Error ? error.message : String(error)}`, "error");
     } finally {
       this.#requesting = false;

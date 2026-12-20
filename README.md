@@ -93,7 +93,8 @@ Ouvrir la page en **https** (ou sur localhost), puis :
 Le service worker n'est enregistré que dans un build (`cargo quoll build`, l'image Docker), pas sous `cargo quoll dev`.
 Il garde tous les fichiers de la page. Chaque page est demandée au serveur d'abord, et servie depuis le cache s'il ne
 répond pas en 3 s, s'il est injoignable ou s'il répond une erreur 5xx. Quand il répond, la page est donc toujours la
-dernière version, et le cache se met à jour en arrière-plan.
+dernière version. Le cache d'un nouveau build est prêt en arrière-plan, et pris une fois toutes les fenêtres de
+l'app fermées.
 
 ## Docker
 
