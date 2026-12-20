@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildProfile } from "#libs/powerbase";
 import { TuningStore } from "#modules/tuning/api/tuning-store.ts";
+import { presetProfile } from "#modules/tuning/helpers/car-settings.ts";
 
 beforeEach(() => localStorage.clear());
 
@@ -93,5 +94,30 @@ describe("TuningStore", () => {
     expect(tuning.state.presets.Rain).toMatchObject({ max: 60 });
     // A car whose profile is gone keeps its curve, as `custom`.
     expect(tuning.state.cars.slice(0, 2).map((car) => car.preset)).toEqual(["user:Rain", "custom"]);
+  });
+
+  it("takes only the file's profiles on a replacing import", () => {
+    const tuning = new TuningStore(localStorage);
+    tuning.savePreset(1, "Dry");
+    tuning.applyPreset(2, "user:Dry");
+
+    tuning.importData({ presets: { Rain: tuning.state.presets.Dry ?? presetProfile("soft") }, cars: null }, "replace");
+
+    expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]);
+    expect(Object.keys(new TuningStore(localStorage).state.presets)).toEqual(["Rain"]);
+    expect(tuning.state.cars[1]?.preset).toBe("custom");
+  });
+
+  it("has data once a profile is saved or a car tuned", () => {
+    expect(new TuningStore(localStorage).hasData()).toBe(false);
+
+    const tuned = new TuningStore(localStorage);
+    tuned.setDrive(1, "power", 80);
+    expect(tuned.hasData()).toBe(true);
+
+    localStorage.clear();
+    const saved = new TuningStore(localStorage);
+    saved.savePreset(1, "Rain");
+    expect(saved.hasData()).toBe(true);
   });
 });

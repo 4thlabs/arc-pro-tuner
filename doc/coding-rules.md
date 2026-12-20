@@ -40,8 +40,11 @@ src/routes/               TanStack Router file routes; a folder starting with `-
   and throws outside the providers.
 - Components read state with the area's selector hook (`useTrackState((state) => state.powered)`): they render
   again only when what they select changes.
-- What the page keeps goes to `localStorage`, under a versioned key (`arc-tuner/<what>/v1`), and is sanitized when
-  read back: storage may hold anything.
+- Settings go to `localStorage`, under a versioned key (`arc-tuner/<what>/v1`), and are sanitized when read back:
+  storage may hold anything.
+- Personal records (the collection, the track pieces, the layouts) go through `PersonalStorage` (`#libs/storage`),
+  never IndexedDB directly. A change of its stores is a new Dexie version, never an edit of one; what it reads is
+  sanitized too. Each kind of data it keeps is part of the export (`modules/backup`).
 
 ## React
 

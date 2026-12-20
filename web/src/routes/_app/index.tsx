@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { CAR_COUNT } from "#libs/powerbase";
+import { BackupButtons } from "#modules/backup/components/backup-buttons.tsx";
 import { ClearLapsButton } from "#modules/track/components/clear-laps-button.tsx";
 import { useTrack, useTrackState } from "#modules/track/hooks/use-track.ts";
 import { CarCard } from "#modules/tuning/components/car-card.tsx";
-import { TuningFileButtons } from "#modules/tuning/components/tuning-file-buttons.tsx";
 import { useTuning } from "#modules/tuning/hooks/use-tuning.ts";
 
 export const Route = createFileRoute("/_app/")({
@@ -37,7 +37,7 @@ function TuningPage() {
           Send the 6 profiles
         </button>
         <ClearLapsButton />
-        <TuningFileButtons />
+        <BackupButtons />
       </div>
       <main className="cars">
         {CAR_IDS.map((carId) => (

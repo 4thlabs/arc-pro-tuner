@@ -1,4 +1,6 @@
 import type { ReactNode } from "react";
+import type { BackupController } from "#modules/backup/api/backup-controller.ts";
+import { BackupContext } from "#modules/backup/hooks/use-backup.ts";
 import type { EventLog } from "#modules/common/api/event-log.ts";
 import { EventLogContext } from "#modules/common/hooks/use-event-log.ts";
 import type { TraceRecorder } from "#modules/debug/api/trace-recorder.ts";
@@ -20,17 +22,23 @@ type AppProvidersProps = {
   race: RaceController;
   trace: TraceRecorder;
   screen: ScreenWakeLock;
+  backup: BackupController;
 };
 
-/** What every page reads beside the router: the journal, the track, the settings, the race, the trace and the screen's wake lock. */
-export function AppProviders({ children, log, track, tuning, race, trace, screen }: AppProvidersProps) {
+/**
+ * What every page reads beside the router: the journal, the track, the settings, the race, the trace, the screen's wake
+ * lock and the backup.
+ */
+export function AppProviders({ children, log, track, tuning, race, trace, screen, backup }: AppProvidersProps) {
   return (
     <EventLogContext value={log}>
       <TrackContext value={track}>
         <TuningContext value={tuning}>
           <RaceContext value={race}>
             <TraceContext value={trace}>
-              <ScreenWakeLockContext value={screen}>{children}</ScreenWakeLockContext>
+              <ScreenWakeLockContext value={screen}>
+                <BackupContext value={backup}>{children}</BackupContext>
+              </ScreenWakeLockContext>
             </TraceContext>
           </RaceContext>
         </TuningContext>

@@ -1,17 +1,35 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppProviders } from "#app-providers.tsx";
+import { emptySnapshot, type Persistence, PersonalStorage, type StorageSnapshot } from "#libs/storage";
+import { exportJson } from "#modules/backup/helpers/export-file.ts";
 import { defaultCars, presetProfile } from "#modules/tuning/helpers/car-settings.ts";
-import { exportJson } from "#modules/tuning/helpers/export-file.ts";
 import { createPage } from "#page.ts";
 
-beforeEach(() => localStorage.clear());
-// Vitest runs without globals: Testing Library does not clean up by itself.
-afterEach(cleanup);
+let personalStorage: PersonalStorage;
 
-async function renderPage() {
-  const { router, ...services } = createPage({ history: createMemoryHistory({ initialEntries: ["/"] }) });
+beforeEach(() => {
+  localStorage.clear();
+  // An empty IndexedDB of its own for each test.
+  personalStorage = new PersonalStorage({ indexedDB: new IDBFactory(), IDBKeyRange });
+});
+afterEach(() => {
+  // Vitest runs without globals: Testing Library does not clean up by itself.
+  cleanup();
+  personalStorage.close();
+});
+
+/** A browser whose storage is persistent from the start: no reminder for it. */
+const persisted: Persistence = { state: async () => "persisted", request: async () => "persisted" };
+
+async function renderPage(persistence: Persistence = persisted) {
+  const { router, ...services } = createPage({
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    personalStorage,
+    persistence,
+  });
   render(
     <AppProviders {...services}>
       <RouterProvider router={router} />
@@ -76,17 +94,107 @@ describe("the settings page", () => {
     expect(tuning.state.cars[0]?.preset).toBe("custom");
   });
 
-  it("imports a file: its profiles join the others, its cars replace the 6 cars", async () => {
+  it("imports a file merged: its profiles join the others, its cars replace the 6 cars", async () => {
     localStorage.setItem("arc-tuner/presets/v1", JSON.stringify({ Dry: presetProfile("punchy") }));
     const { tuning, log } = await renderPage();
     const cars = defaultCars().map((car) => ({ ...car, power: 40 }));
-    const file = new File([exportJson(cars, { Rain: presetProfile("soft") })], "x.json");
 
-    const input = document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [file] } });
+    await importFile(exportFile({ presets: { Rain: presetProfile("soft") }, cars }), "Merge");
 
     await waitFor(() => expect(Object.keys(tuning.state.presets).sort()).toEqual(["Dry", "Rain"]));
     expect(tuning.state.cars[0]?.power).toBe(40);
-    expect(log.state.at(-1)?.message).toBe("Import: 1 profile(s) and the settings of the 6 cars");
+    expect(log.state[0]?.message).toBe("Import (merge): 1 profile(s), the settings of the 6 cars");
+  });
+
+  it("imports a file replacing: only its profiles and records stay", async () => {
+    localStorage.setItem("arc-tuner/presets/v1", JSON.stringify({ Dry: presetProfile("punchy") }));
+    await personalStorage.restore({ ...emptySnapshot(), trackPieces: [{ ref: "C8206", count: 4 }] }, "replace");
+    const { tuning } = await renderPage();
+    const records = { ...emptySnapshot(), trackPieces: [{ ref: "C8205", count: 8 }] };
+
+    await importFile(exportFile({ presets: { Rain: presetProfile("soft") }, records }), "Replace");
+
+    await waitFor(() => expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]));
+    expect((await personalStorage.snapshot()).trackPieces).toEqual([{ ref: "C8205", count: 8 }]);
+  });
+
+  it("imports a file of the first version, with no records", async () => {
+    const { tuning } = await renderPage();
+    const presets = { Rain: presetProfile("soft") };
+    const first = JSON.stringify({ format: "arc-tuner", version: 1, presets, cars: null });
+
+    await importFile(new File([first], "old.json"), "Merge");
+
+    await waitFor(() => expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]));
+  });
+
+  it("refuses a file of a newer version", async () => {
+    const { log } = await renderPage();
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement;
+
+    fireEvent.change(input, { target: { files: [new File(['{"format":"arc-tuner","version":99}'], "new.json")] } });
+
+    await waitFor(() => expect(log.state[0]?.level).toBe("error"));
+    expect(log.state[0]?.message).toMatch(/newer version/);
+    expect(screen.queryByRole("group", { name: /^Import/ })).toBeNull();
+  });
+
+  it("exports everything, and keeps the date of the export", async () => {
+    await personalStorage.restore({ ...emptySnapshot(), trackPieces: [{ ref: "C8205", count: 8 }] }, "replace");
+    const { backup, tuning } = await renderPage();
+    tuning.savePreset(1, "Rain");
+
+    const file = await backup.createExport(new Date("2026-12-20T16:00:00.000Z"));
+    const data = JSON.parse(await file.text());
+
+    expect(file.name).toBe("arc-tuner-2026-12-20.json");
+    expect(data).toMatchObject({ format: "arc-tuner", version: 2, trackPieces: [{ ref: "C8205", count: 8 }] });
+    expect(Object.keys(data.presets)).toEqual(["Rain"]);
+    expect(data.cars).toHaveLength(6);
+
+    await backup.exported(new Date("2026-12-20T16:00:00.000Z"));
+    expect(await personalStorage.lastExportAt()).toEqual(new Date("2026-12-20T16:00:00.000Z"));
+  });
+
+  it("reminds to export once there is data, and asks the browser to keep it", async () => {
+    let requested = 0;
+    const bestEffort: Persistence = {
+      state: async () => "best-effort",
+      request: async () => {
+        requested++;
+        return "best-effort";
+      },
+    };
+    const { tuning } = await renderPage(bestEffort);
+    expect(screen.queryByText(/only in this browser/)).toBeNull();
+
+    tuning.savePreset(1, "Rain");
+
+    expect(await screen.findByText(/may clear it \(never exported\)/)).toBeTruthy();
+    await waitFor(() => expect(requested).toBe(1));
+
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByText(/only in this browser/)).toBeNull();
   });
 });
+
+/** An export file of this page's version. */
+function exportFile({
+  presets = {},
+  cars = null,
+  records = emptySnapshot(),
+}: {
+  presets?: Parameters<typeof exportJson>[0]["presets"];
+  cars?: Parameters<typeof exportJson>[0]["cars"];
+  records?: StorageSnapshot;
+}) {
+  return new File([exportJson({ presets, cars, records }, "test")], "x.json");
+}
+
+/** Picks `file` in the Import button's input, then imports it the way `choice` says. */
+async function importFile(file: File, choice: "Merge" | "Replace") {
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement;
+  fireEvent.change(input, { target: { files: [file] } });
+  const group = await screen.findByRole("group", { name: `Import ${file.name}` });
+  fireEvent.click(within(group).getByRole("button", { name: choice }));
+}

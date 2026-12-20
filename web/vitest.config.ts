@@ -1,4 +1,4 @@
 import { defineConfig, mergeConfig } from "vitest/config";
 import vite from "./vite.config.ts";
 
-export default mergeConfig(vite, defineConfig({ test: { environment: "happy-dom" } }));
+export default mergeConfig(vite, defineConfig({ test: { environment: "happy-dom", setupFiles: ["src/test-setup.ts"] } }));

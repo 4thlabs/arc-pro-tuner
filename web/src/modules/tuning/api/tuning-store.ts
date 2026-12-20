@@ -114,11 +114,22 @@ export class TuningStore extends Store<TuningState> {
     );
   }
 
-  /** An imported file: its profiles join the others, its cars replace the 6 cars when it has them. */
-  importData({ presets, cars }: { presets: UserPresets; cars: readonly CarSettings[] | null }) {
-    const merged = { ...loadPresets(this.#storage), ...presets };
-    const nextCars = (cars ?? this.state.cars).map((car) => ({ ...car, preset: knownPreset(car.preset, merged) }));
-    this.#set({ presets: merged, cars: nextCars }, true);
+  /**
+   * An imported file. Its cars replace the 6 cars when it has them. Its profiles join the others (`merge`, theirs win
+   * on the same name), or take their place (`replace`).
+   */
+  importData(
+    { presets, cars }: { presets: UserPresets; cars: readonly CarSettings[] | null },
+    mode: "merge" | "replace" = "merge",
+  ) {
+    const next = mode === "replace" ? { ...presets } : { ...loadPresets(this.#storage), ...presets };
+    const nextCars = (cars ?? this.state.cars).map((car) => ({ ...car, preset: knownPreset(car.preset, next) }));
+    this.#set({ presets: next, cars: nextCars }, true);
+  }
+
+  /** Whether the user has anything of their own here: a saved profile, or a car tuned away from the defaults. */
+  hasData(): boolean {
+    return Object.keys(this.state.presets).length > 0 || JSON.stringify(this.state.cars) !== DEFAULT_CARS_JSON;
   }
 
   #updateCar(carId: number, update: (car: CarSettings) => CarSettings) {
@@ -136,6 +147,8 @@ export class TuningStore extends Store<TuningState> {
     if (presetsChanged) this.#storage.setItem(PRESETS_KEY, JSON.stringify(state.presets));
   }
 }
+
+const DEFAULT_CARS_JSON = JSON.stringify(defaultCars());
 
 const copyProfile = ({ deadzone, start, max, curve, values }: Profile): Profile => ({
   deadzone,

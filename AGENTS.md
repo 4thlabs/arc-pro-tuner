@@ -6,11 +6,12 @@ How to work on ARC Pro Tuner, for coding agents and people alike. The coding rul
 ## The project
 
 A web page that tunes the Scalextric ARC Pro powerbase over Web Bluetooth and runs races with it. It is static: it
-runs from GitHub Pages, and its data (profiles, settings) stays in the browser's storage. There is no backend.
+runs from GitHub Pages, and its data (profiles, settings, personal records) stays in the browser's storage. There
+is no backend.
 
 ```
 web/                    the page (React, TanStack Router, Vite) and the debug server
-  src/libs/             framework-free code: the powerbase's protocol and connection, the store
+  src/libs/             framework-free code: the powerbase's protocol and connection, the store, the storage
   src/modules/<area>/   one area of the page: api, components, helpers, hooks
   src/routes/           the pages, one file each (TanStack Router file routes)
   src/service-worker/   the offline cache
