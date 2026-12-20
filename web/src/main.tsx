@@ -4,6 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppProviders } from "#app-providers.tsx";
 import { createPage } from "#page.ts";
+import { registerServiceWorker } from "#service-worker/register.ts";
 
 const root = document.getElementById("root");
 
@@ -12,6 +13,7 @@ if (!root) {
 }
 
 const { router, ...services } = createPage();
+registerServiceWorker();
 
 createRoot(root).render(
   <StrictMode>

@@ -1,0 +1,165 @@
+import { describe, expect, it } from "vitest";
+import { pageBuild } from "#service-worker/build-plugin.ts";
+import { OfflineCache } from "#service-worker/offline-cache.ts";
+
+const ORIGIN = "https://arc.example.com";
+
+/** A cache that keeps the body of each path, as text. */
+class FakeCache {
+  readonly files = new Map<string, string>();
+  readonly #server: (request: Request) => Promise<Response>;
+
+  constructor(server: (request: Request) => Promise<Response>) {
+    this.#server = server;
+  }
+
+  async addAll(paths: string[]) {
+    for (const path of paths) {
+      const response = await this.#server(new Request(ORIGIN + path));
+      if (!response.ok) throw new TypeError(`${path}: ${response.status}`);
+      this.files.set(path, await response.text());
+    }
+  }
+}
+
+class FakeCacheStorage {
+  readonly caches = new Map<string, FakeCache>();
+  readonly #server: (request: Request) => Promise<Response>;
+
+  constructor(server: (request: Request) => Promise<Response>) {
+    this.#server = server;
+  }
+
+  async open(name: string) {
+    const cache = this.caches.get(name) ?? new FakeCache(this.#server);
+    this.caches.set(name, cache);
+    return cache;
+  }
+
+  async keys() {
+    return [...this.caches.keys()];
+  }
+
+  async delete(name: string) {
+    return this.caches.delete(name);
+  }
+
+  async match(request: RequestInfo, { cacheName }: MultiCacheQueryOptions = {}) {
+    const path = typeof request === "string" ? request : new URL(request.url).pathname;
+    const body = cacheName ? this.caches.get(cacheName)?.files.get(path) : undefined;
+    return body === undefined ? undefined : new Response(body);
+  }
+}
+
+type ServerMode = "up" | "down" | "slow" | "502";
+
+function setup(files = ["/index.html", "/assets/index-abc1.js", "/manifest.webmanifest"]) {
+  let mode: ServerMode = "up";
+  let version = "v1";
+  const requests: string[] = [];
+  const server = async (request: Request): Promise<Response> => {
+    const path = new URL(request.url).pathname;
+    requests.push(path);
+    if (mode === "down") throw new TypeError("Failed to fetch");
+    if (mode === "502") return new Response("Bad Gateway", { status: 502 });
+    if (mode === "slow") await new Promise((resolve) => setTimeout(resolve, 200));
+    return new Response(`${path} ${version}`);
+  };
+  const caches = new FakeCacheStorage(server);
+  const build = { version: "1", files };
+  const cache = new OfflineCache(build, {
+    caches: caches as unknown as CacheStorage,
+    fetch: server,
+    origin: ORIGIN,
+    timeout: 50,
+  });
+  return {
+    caches,
+    cache,
+    requests,
+    server: (next: ServerMode) => void (mode = next),
+    deploy: (next: string) => void (version = next),
+  };
+}
+
+const page = (path: string) => {
+  const request = new Request(ORIGIN + path);
+  // `mode` cannot be set to "navigate" by a constructor: the browser alone makes such requests.
+  Object.defineProperty(request, "mode", { value: "navigate" });
+  return request;
+};
+
+const text = async (response: Promise<Response> | null) => (response ? (await response).text() : null);
+
+describe("OfflineCache", () => {
+  it("keeps the files of its build, and deletes the caches of the other versions", async () => {
+    const { caches, cache } = setup();
+    await caches.open("arc-page-0");
+    await caches.open("other-app");
+    await cache.install();
+    await cache.activate();
+
+    expect([...caches.caches.keys()]).toEqual(["other-app", "arc-page-1"]);
+    expect([...(caches.caches.get("arc-page-1")?.files.keys() ?? [])]).toEqual([
+      "/index.html",
+      "/assets/index-abc1.js",
+      "/manifest.webmanifest",
+    ]);
+  });
+
+  it("serves a page from the server while it answers, from the cache when it does not", async () => {
+    const { cache, server, deploy } = setup();
+    await cache.install();
+    deploy("v2");
+
+    expect(await text(cache.respond(page("/course")))).toBe("/course v2");
+
+    server("down");
+    expect(await text(cache.respond(page("/course")))).toBe("/index.html v1");
+
+    server("502");
+    expect(await text(cache.respond(page("/")))).toBe("/index.html v1");
+
+    server("slow");
+    expect(await text(cache.respond(page("/")))).toBe("/index.html v1");
+  });
+
+  it("waits for the server when it has no page kept", async () => {
+    const { cache, server } = setup();
+    server("slow");
+    expect(await text(cache.respond(page("/")))).toBe("/ v1");
+  });
+
+  it("serves the files of its build from the cache, any other from the server", async () => {
+    const { cache, requests, server } = setup();
+    await cache.install();
+    requests.length = 0;
+    server("down");
+
+    expect(await text(cache.respond(new Request(`${ORIGIN}/assets/index-abc1.js`)))).toBe("/assets/index-abc1.js v1");
+    expect(requests).toEqual([]);
+
+    server("up");
+    expect(await text(cache.respond(new Request(`${ORIGIN}/assets/new-def2.js`)))).toBe("/assets/new-def2.js v1");
+  });
+
+  it("leaves the api, other methods and other origins to the browser", () => {
+    const { cache } = setup();
+    expect(cache.respond(new Request(`${ORIGIN}/api/profiles`))).toBeNull();
+    expect(cache.respond(new Request(`${ORIGIN}/api`))).toBeNull();
+    expect(cache.respond(new Request(`${ORIGIN}/`, { method: "POST" }))).toBeNull();
+    expect(cache.respond(new Request("https://fonts.example.com/font.woff2"))).toBeNull();
+    expect(cache.respond(new Request(`${ORIGIN}/apiary.png`))).not.toBeNull();
+  });
+});
+
+describe("pageBuild", () => {
+  it("lists the files from the root, and changes its version with any content", () => {
+    const one = pageBuild(new Map([["index.html", "<html>"], ["assets/a-1.js", "a"]]));
+    const two = pageBuild(new Map([["index.html", "<html>"], ["assets/a-1.js", "b"]]));
+
+    expect(one.files).toEqual(["/assets/a-1.js", "/index.html"]);
+    expect(one.version).not.toBe(two.version);
+    expect(pageBuild(new Map([["assets/a-1.js", "a"], ["index.html", "<html>"]])).version).toBe(one.version);
+  });
+});

@@ -21,6 +21,12 @@ Petite app web pour régler la powerbase **Scalextric ARC Pro** en Bluetooth et 
 - drapeau jaune (bouton ou barre d'espace) : courant coupé, chrono de course arrêté, reprise après 3 feux. Couper le courant d'ailleurs lève aussi le drapeau jaune ;
 - arrivée : quand le premier a fini (ou que le temps est écoulé), chaque voiture finit son tour, et son courant est coupé quand elle passe la ligne.
 
+**Application** :
+
+- s'installe depuis Chrome ou Edge (ordi et Android) et s'ouvre dans sa propre fenêtre, sans la barre du navigateur ;
+- se charge même quand le serveur est lent ou injoignable : la page est gardée en cache (les profils restent servis par l'API) ;
+- garde l'écran allumé tant que la powerbase est connectée, en course comme en roulage libre (Chrome, Edge, Android, Safari iOS 16.4+) : une icône ☀ dans l'en-tête le montre.
+
 Les réglages des voitures et de la course sont gardés dans le navigateur. Le protocole est décrit dans [doc/protocol.md](doc/protocol.md).
 
 ## Structure
@@ -31,8 +37,10 @@ crates/api              le contrat de l'API (Quoll), d'où sort openapi.json
 crates/server           le serveur : l'API et la page construite
 web/                    la page : React, TanStack Router et Query, Vite
   src/libs/powerbase/   le protocole BLE, les courbes, le chrono et la connexion Web Bluetooth (TS pur, testé)
-  src/modules/          common, track (connexion, courant, pace car, tours), tuning (réglages et profils), race (course), debug (trace)
+  src/modules/          common, track (connexion, courant, pace car, tours), tuning (réglages et profils), race (course), debug (trace), screen (écran allumé)
   src/routes/           une page par fichier ; _app/route.tsx est le cadre
+  src/service-worker/   le service worker qui garde la page en cache, et le plugin Vite qui y écrit les fichiers du build
+  public/               le manifest et les icônes de l'app installée
 doc/protocol.md         le protocole BLE de la powerbase
 Dockerfile              image : le serveur Rust qui sert la page
 .github/workflows/      tests Rust et web à chaque PR, image publiée sur GHCR depuis main
@@ -72,6 +80,20 @@ Le serveur arrête d'écrire quand le fichier atteint 64 Mo.
 
 Chaque ligne commence par le temps en secondes depuis le chargement de la page, puis `tx` (envoyé) ou `rx` (reçu), la
 caractéristique et les octets en hexadécimal.
+
+## Installer l'app
+
+Ouvrir la page en **https** (ou sur localhost), puis :
+
+- Chrome ou Edge sur ordi : l'icône d'installation au bout de la barre d'adresse ;
+- Chrome sur Android : menu ⋮ → « Installer l'application » (ou « Ajouter à l'écran d'accueil ») ;
+- Safari sur iPhone : partager → « Sur l'écran d'accueil ». Le Web Bluetooth n'y marche pas : pour se connecter, il faut
+  toujours Bluefy.
+
+Le service worker n'est enregistré que dans un build (`cargo quoll build`, l'image Docker), pas sous `cargo quoll dev`.
+Il garde tous les fichiers de la page. Chaque page est demandée au serveur d'abord, et servie depuis le cache s'il ne
+répond pas en 3 s, s'il est injoignable ou s'il répond une erreur 5xx. Quand il répond, la page est donc toujours la
+dernière version, et le cache se met à jour en arrière-plan.
 
 ## Docker
 
