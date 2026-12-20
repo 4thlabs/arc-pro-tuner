@@ -1,28 +1,34 @@
+import { createStore, type StoreApi } from "zustand/vanilla";
+
+/** A Zustand store, to read: what Zustand's `useStore` takes. */
+export type ReadonlyStore<T> = Pick<StoreApi<T>, "getState" | "getInitialState" | "subscribe">;
+
 /**
- * State that changes over time, read by React with `useStore`: the state is replaced, never mutated, so a component
- * that selects a piece of it renders again only when that piece changes.
+ * State that changes over time, kept in a Zustand store, which React reads with `useStore`: the state is replaced,
+ * never mutated, so a component that selects a piece of it renders again only when that piece changes. A class
+ * extends it, and its methods are the only way to change the state: each controller has a store of its own.
  */
 export class Store<T> {
-  #state: T;
-  #listeners = new Set<() => void>();
+  readonly #store: StoreApi<T>;
 
   constructor(initial: T) {
-    this.#state = initial;
+    this.#store = createStore<T>()(() => initial);
+  }
+
+  /** The Zustand store, to read. */
+  get store(): ReadonlyStore<T> {
+    return this.#store;
   }
 
   get state(): T {
-    return this.#state;
+    return this.#store.getState();
   }
 
   /** Calls `listener` after each change; returns the function that stops it. */
-  subscribe = (listener: () => void): (() => void) => {
-    this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
-  };
+  subscribe = (listener: () => void): (() => void) => this.#store.subscribe(() => listener());
 
   protected setState(next: T) {
-    if (Object.is(next, this.#state)) return;
-    this.#state = next;
-    for (const listener of this.#listeners) listener();
+    // Replaced, not merged; Zustand tells the listeners only if it changed (`Object.is`).
+    this.#store.setState(next, true);
   }
 }
