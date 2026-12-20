@@ -39,11 +39,14 @@ export class TuningStore extends Store<TuningState> {
     this.#storage = storage;
   }
 
-  /** The storage changed in another tab, at `key` (null: cleared): its profiles are taken. */
+  /**
+   * The storage changed in another tab, at `key` (null: cleared): its profiles are taken. Nothing is written: this
+   * tab's cars may be older than those the other tab kept.
+   */
   storageChanged(key: string | null) {
     if (key !== null && key !== PRESETS_KEY) return;
     const presets = loadPresets(this.#storage);
-    this.#set({ presets, cars: this.state.cars.map((car) => ({ ...car, preset: knownPreset(car.preset, presets) })) });
+    this.setState({ presets, cars: this.state.cars.map((car) => ({ ...car, preset: knownPreset(car.preset, presets) })) });
   }
 
   /** The curve of car `carId`, to save. */

@@ -75,6 +75,16 @@ describe("TuningStore", () => {
     expect(one.state.cars[0]?.preset).toBe("custom");
   });
 
+  it("writes none of its cars when it takes the profiles of another tab", () => {
+    const one = new TuningStore(localStorage);
+    const two = new TuningStore(localStorage);
+    one.setDrive(1, "power", 40);
+    one.savePreset(2, "Pluie");
+    two.storageChanged("arc-tuner/presets/v1");
+
+    expect(new TuningStore(localStorage).state.cars[0]?.power).toBe(40);
+  });
+
   it("reads the profiles the first page kept, under the same key", () => {
     localStorage.setItem("arc-tuner/presets/v1", JSON.stringify({ Pluie: { max: 60 } }));
     localStorage.setItem("arc-tuner/settings/v1", JSON.stringify({ cars: [{ preset: "user:Pluie" }, { preset: "user:Vif" }, {}, {}, {}, {}] }));
