@@ -98,7 +98,7 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#patch({ status: "connecting" });
     try {
       const { name, powered } = await this.#powerbase.connect();
-      this.#wrote(powered);
+      this.#wrote(powered, this.#clockNow());
       // The powerbase kept the last Command that reached it: one sent while the link was down never did. The page's
       // Command goes now, with the power as it was unless it is locked off.
       const on = powered && this.state.powerLock === null;
@@ -187,9 +187,8 @@ export class TrackController extends Store<TrackSnapshot> {
   // The power off stays in the racing state, every car with a power of 0 and no pace car. The no-power state would not
   // stop a car: there, the powerbase no longer sends the cars any order, and a car keeps the speed it last had.
   // Built when the write starts: the latest state goes, the merged calls' included.
-  #commandPacket = () => {
-    this.#wrote(this.state.powered);
-    return encodeCommand(
+  #commandPacket = () =>
+    encodeCommand(
       CommandState.RACING,
       this.#cars.map((car, i) =>
         !this.state.powered || (this.#enabled && !this.#enabled[i])
@@ -197,19 +196,26 @@ export class TrackController extends Store<TrackSnapshot> {
           : { ...car, pace: this.state.pace[i] ?? false },
       ),
     );
-  };
 
-  /** The powerbase now runs the track with the power `on`. */
-  #wrote(on: boolean) {
+  /** The powerbase runs the track with the power `on` since `at`, on its clock: a Command with it was written. */
+  #wrote(on: boolean, at: number | null) {
     if (on === this.#written) return;
     this.#written = on;
-    this.#powerChanged(on);
+    this.#powerChanged(on, at);
   }
 
+  // The power a write carries, and the clock when it starts, count once it succeeded: a failed write changed nothing.
+  // Merged calls share the write of the first, whose packet alone is built.
   #sendCommand(): Promise<unknown> {
     if (!this.#powerbase.connected) return Promise.resolve();
-    return this.#powerbase.sendCommand(this.#commandPacket).then(
+    let written: { on: boolean; at: number | null } | null = null;
+    const packet = () => {
+      written = { on: this.state.powered, at: this.#clockNow() };
+      return this.#commandPacket();
+    };
+    return this.#powerbase.sendCommand(packet).then(
       () => {
+        if (written) this.#wrote(written.on, written.at);
         if (this.state.commandFailed) this.#patch({ commandFailed: false });
       },
       (error: unknown) => {
@@ -261,8 +267,7 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#log.add("Powerbase déconnectée", "error");
   }
 
-  #powerChanged(on: boolean) {
-    const now = this.#clockNow();
+  #powerChanged(on: boolean, now: number | null) {
     // With no clock to place the change on, the next pass starts a new lap, whenever it was.
     if (now === null) for (const timer of this.#timers) timer.restart();
     if (on) {

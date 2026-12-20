@@ -235,6 +235,24 @@ describe("TrackController", () => {
     expect(track.state.laps[2]).toEqual([750]);
   });
 
+  it("keeps the power the powerbase runs when a Command fails, and places a retry when it succeeds", async () => {
+    const passes: unknown[] = [];
+    track.onPass((pass) => passes.push(pass));
+    powerbase.clock(900);
+    const sendCommand = powerbase.sendCommand.bind(powerbase);
+    powerbase.sendCommand = () => Promise.reject(new Error("GATT"));
+    await track.setPower(true);
+    // The power on did not get through: a car crossing meanwhile ran with no power.
+    powerbase.pass(3, 1000);
+    expect(passes).toEqual([]);
+
+    powerbase.sendCommand = sendCommand;
+    powerbase.clock(1100);
+    await track.setPower(true);
+    powerbase.pass(3, 1200);
+    expect(passes).toEqual([{ carId: 3, time: 1200 }]);
+  });
+
   it("tells when a Command did not reach the powerbase", async () => {
     powerbase.sendCommand = () => Promise.reject(new Error("GATT"));
     await track.setPower(true);
