@@ -182,6 +182,20 @@ describe("TrackController", () => {
     expect(track.state.laps[2]).toEqual([650, 640, 640]);
   });
 
+  it("counts a lap told late when the power went off and on again meanwhile", async () => {
+    powerbase.clock(900);
+    await track.setPower(true);
+    powerbase.pass(3, 1000);
+    powerbase.clock(1700);
+    await track.setPower(false);
+    powerbase.clock(1750);
+    await track.setPower(true);
+    // Crossed at 1650, with the power on from 900 to 1700.
+    powerbase.pass(3, 1650);
+
+    expect(track.state.laps[2]).toEqual([650]);
+  });
+
   it("tells when a Command did not reach the powerbase", async () => {
     powerbase.sendCommand = () => Promise.reject(new Error("GATT"));
     await track.setPower(true);

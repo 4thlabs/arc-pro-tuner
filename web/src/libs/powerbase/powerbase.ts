@@ -34,7 +34,8 @@ export class Powerbase {
   #command: BluetoothRemoteGATTCharacteristic | null = null;
   #profiles = new Map<number, BluetoothRemoteGATTCharacteristic>();
   #queue: Promise<unknown> = Promise.resolve();
-  #commandPending = false;
+  /** The Command write that waits in the queue: the calls made meanwhile are merged into it, and get its result. */
+  #pendingCommand: Promise<unknown> | null = null;
   // Each set holds the listeners of its event type, as `on` and `#emit` type them.
   #listeners = new Map<keyof PowerbaseEvents, Set<Listener<never>>>();
   #onDisconnect = () => this.#emit("disconnect", undefined);
@@ -91,15 +92,16 @@ export class Powerbase {
    * dragging a slider does not flood the link.
    */
   sendCommand(getPacket: () => Uint8Array<ArrayBuffer>): Promise<unknown> {
-    if (this.#commandPending) return this.#queue;
-    this.#commandPending = true;
-    return this.#enqueue(() => {
-      this.#commandPending = false;
+    if (this.#pendingCommand) return this.#pendingCommand;
+    const write = this.#enqueue(() => {
+      this.#pendingCommand = null;
       if (!this.#command) throw new Error("Pas connecté");
       const packet = getPacket();
       this.#raw("tx", "Command", packet);
       return this.#command.writeValueWithResponse(packet);
     });
+    this.#pendingCommand = write;
+    return write;
   }
 
   sendProfile(carId: number, values: readonly number[]): Promise<unknown> {

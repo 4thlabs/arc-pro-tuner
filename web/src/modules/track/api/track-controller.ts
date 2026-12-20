@@ -39,6 +39,9 @@ export type TrackSnapshot = {
 /** A car crossed the finish line, at `time` on the powerbase clock, in ticks. */
 export type TrackPass = { carId: number; time: number };
 
+/** How many times with power the lap timers keep: those of the last seconds are enough. */
+const POWERED_KEPT = 16;
+
 const sixOf = <T>(value: T): T[] => Array.from({ length: CAR_COUNT }, () => value);
 
 /**
@@ -56,9 +59,11 @@ export class TrackController extends Store<TrackSnapshot> {
   #pendingThrottle: ThrottleState | null = null;
   /** The powerbase clock, in ticks, from the last Throttle notification, and when it came, in ms. */
   #clock: { time: number; at: number } | null = null;
-  /** When the power last went on, and off (null while on), on the powerbase clock. A lap counts between the two only. */
-  #poweredSince = Number.NEGATIVE_INFINITY;
-  #poweredUntil: number | null = Number.NEGATIVE_INFINITY;
+  /**
+   * The last times the track had power, on the powerbase clock, `until` null while it has. A lap counts within one only.
+   * Several are kept: a pass is told up to 2 s late, after the power may have gone off and on again.
+   */
+  #powered: { since: number; until: number | null }[] = [];
 
   constructor(powerbase: Powerbase, log: EventLog, supported = Powerbase.supported) {
     super({
@@ -206,8 +211,7 @@ export class TrackController extends Store<TrackSnapshot> {
   #onThrottle(state: ThrottleState) {
     // The clock went back: the powerbase restarted it. The times of the power changes were on the old one.
     if (this.#clock && state.timestamp < this.#clock.time) {
-      this.#poweredSince = Number.NEGATIVE_INFINITY;
-      if (this.#poweredUntil !== null) this.#poweredUntil = Number.NEGATIVE_INFINITY;
+      this.#powered = this.state.powered ? [{ since: Number.NEGATIVE_INFINITY, until: null }] : [];
     }
     this.#clock = { time: state.timestamp, at: performance.now() };
     if (!this.#pendingThrottle) {
@@ -245,16 +249,16 @@ export class TrackController extends Store<TrackSnapshot> {
     // With no clock to place the change on, the next pass starts a new lap, whenever it was.
     if (now === null) for (const timer of this.#timers) timer.restart();
     if (on) {
-      this.#poweredSince = now ?? Number.NEGATIVE_INFINITY;
-      this.#poweredUntil = null;
+      this.#powered = [...this.#powered, { since: now ?? Number.NEGATIVE_INFINITY, until: null }].slice(-POWERED_KEPT);
     } else {
-      this.#poweredUntil = now ?? Number.NEGATIVE_INFINITY;
+      const last = this.#powered.at(-1);
+      if (last?.until === null) last.until = now ?? Number.NEGATIVE_INFINITY;
     }
   }
 
   /** Whether the track had power from `from` to `to`, on the powerbase clock. */
   #poweredAll(from: number, to: number): boolean {
-    return from >= this.#poweredSince && (this.#poweredUntil === null || to <= this.#poweredUntil);
+    return this.#powered.some(({ since, until }) => from >= since && (until === null || to <= until));
   }
 
   /**
