@@ -36,12 +36,14 @@ export function serviceWorkerBuild(): Plugin {
       const contents = new Map<string, string | Uint8Array>();
       for (const file of Object.values(bundle)) {
         // Vite's manifest is for the server, which never serves a hidden file.
-        if (file.fileName === SERVICE_WORKER_FILE || file.fileName.startsWith(".")) continue;
+        if (file.fileName === SERVICE_WORKER_FILE || !served(file.fileName)) continue;
         contents.set(file.fileName, file.type === "chunk" ? file.code : file.source);
       }
       if (config.publicDir) {
         for (const path of await filesUnder(config.publicDir)) {
-          contents.set(relative(config.publicDir, path).split(sep).join("/"), await readFile(path));
+          const name = relative(config.publicDir, path).split(sep).join("/");
+          // A `.DS_Store` would fail the install: the server answers it with a 404.
+          if (served(name)) contents.set(name, await readFile(path));
         }
       }
 
@@ -59,6 +61,14 @@ export function pageBuild(contents: ReadonlyMap<string, string | Uint8Array>): P
     hash.update(name).update("\0").update(contents.get(name) ?? "").update("\0");
   }
   return { version: hash.digest("hex").slice(0, 16), files: names.map((name) => `/${name}`) };
+}
+
+/**
+ * Whether the server serves the file at `path`, under the page: it serves no hidden file, whose path has a segment that
+ * begins with a `.`, but those of a first `.well-known`.
+ */
+export function served(path: string): boolean {
+  return path.split("/").every((segment, i) => !segment.startsWith(".") || (i === 0 && segment === ".well-known"));
 }
 
 async function filesUnder(dir: string): Promise<string[]> {
