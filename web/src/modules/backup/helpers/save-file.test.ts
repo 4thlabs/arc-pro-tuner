@@ -32,6 +32,17 @@ describe("saveFile", () => {
     expect(await saveFile(file(), { navigator, touch: true })).toBe("cancelled");
   });
 
+  it("downloads the file when the browser refuses to share it", async () => {
+    const { navigator } = fakeNavigator(() => Promise.reject(new DOMException("no gesture", "NotAllowedError")));
+    const link = document.createElement("a");
+    const clicked: string[] = [];
+    link.addEventListener("click", () => clicked.push(link.download));
+    const page = { createElement: () => link } as unknown as Document; // the one method saveFile calls
+
+    expect(await saveFile(file(), { navigator, document: page, touch: true })).toBe("saved");
+    expect(clicked).toEqual(["arc-tuner-2026-12-20.json"]);
+  });
+
   it("downloads the file on a computer, even if it could share it", async () => {
     const { navigator, shared } = fakeNavigator();
     // The link the download goes through is never put in the page: it is listened to directly.

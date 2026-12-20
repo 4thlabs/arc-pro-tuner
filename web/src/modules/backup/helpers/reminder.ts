@@ -9,20 +9,23 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export type Reminder = { daysSinceExport: number | null; unprotected: boolean };
 
 /**
- * The reminder to show, or null. Only when there is data to lose, and when the last export is old (or never was), or
- * the browser may clear the data.
+ * The reminder to show, or null. Only once the storage was read (`loaded`), when there is data to lose, and when the
+ * last export is old (or never was), or the browser may clear the data.
  */
 export function reminderOf(
   {
+    loaded,
     hasData,
     lastExportAt,
     persistence,
-  }: { hasData: boolean; lastExportAt: Date | null; persistence: PersistenceState | null },
+  }: { loaded: boolean; hasData: boolean; lastExportAt: Date | null; persistence: PersistenceState | null },
   now: Date,
 ): Reminder | null {
-  if (!hasData) return null;
-  const daysSinceExport = lastExportAt ? Math.floor((now.getTime() - lastExportAt.getTime()) / DAY_MS) : null;
-  const exportDue = daysSinceExport === null || daysSinceExport >= EXPORT_REMINDER_DAYS;
+  if (!loaded || !hasData) return null;
+  const days = lastExportAt ? Math.floor((now.getTime() - lastExportAt.getTime()) / DAY_MS) : null;
+  // An export dated in the future was made with the clock ahead: its date says nothing, so an export is due.
+  const exportDue = days === null || days < 0 || days >= EXPORT_REMINDER_DAYS;
+  const daysSinceExport = days === null ? null : Math.max(0, days);
   // Unsupported counts as unprotected: nothing says the browser will keep the data.
   const unprotected = persistence !== null && persistence !== "persisted";
   if (!exportDue && !unprotected) return null;

@@ -4,30 +4,45 @@ import { EXPORT_REMINDER_DAYS, reminderOf, reminderText } from "#modules/backup/
 const now = new Date("2026-12-20T12:00:00.000Z");
 const daysAgo = (days: number) => new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 
+type ReminderInput = Parameters<typeof reminderOf>[0];
+
+/** A loaded storage, with data, exported 2 days ago, in a persistent browser; `overrides` change it. */
+const input = (overrides: Partial<ReminderInput> = {}): ReminderInput => ({
+  loaded: true,
+  hasData: true,
+  lastExportAt: daysAgo(2),
+  persistence: "persisted",
+  ...overrides,
+});
+
 describe("reminderOf", () => {
   it("says nothing when there is no data to lose", () => {
-    expect(reminderOf({ hasData: false, lastExportAt: null, persistence: "best-effort" }, now)).toBeNull();
+    expect(reminderOf(input({ hasData: false, lastExportAt: null, persistence: "best-effort" }), now)).toBeNull();
+  });
+
+  it("waits until the storage was read", () => {
+    expect(reminderOf(input({ loaded: false, lastExportAt: null, persistence: null }), now)).toBeNull();
   });
 
   it("reminds when the data was never exported, or long ago", () => {
-    expect(reminderOf({ hasData: true, lastExportAt: null, persistence: "persisted" }, now)).toEqual({
-      daysSinceExport: null,
+    expect(reminderOf(input({ lastExportAt: null }), now)).toEqual({ daysSinceExport: null, unprotected: false });
+    expect(reminderOf(input({ lastExportAt: daysAgo(EXPORT_REMINDER_DAYS) }), now)).toEqual({
+      daysSinceExport: EXPORT_REMINDER_DAYS,
       unprotected: false,
     });
-    expect(reminderOf({ hasData: true, lastExportAt: daysAgo(EXPORT_REMINDER_DAYS), persistence: "persisted" }, now))
-      .toEqual({ daysSinceExport: EXPORT_REMINDER_DAYS, unprotected: false });
   });
 
   it("waits after a recent export, unless the browser may clear the data", () => {
-    expect(reminderOf({ hasData: true, lastExportAt: daysAgo(2), persistence: "persisted" }, now)).toBeNull();
-    expect(reminderOf({ hasData: true, lastExportAt: daysAgo(2), persistence: "unsupported" }, now)).toEqual({
-      daysSinceExport: 2,
-      unprotected: true,
-    });
+    expect(reminderOf(input(), now)).toBeNull();
+    expect(reminderOf(input({ persistence: "unsupported" }), now)).toEqual({ daysSinceExport: 2, unprotected: true });
+  });
+
+  it("is due after an export dated in the future, and counts no negative days", () => {
+    expect(reminderOf(input({ lastExportAt: daysAgo(-3) }), now)).toEqual({ daysSinceExport: 0, unprotected: false });
   });
 
   it("does not count the browser as unprotected before it was asked", () => {
-    expect(reminderOf({ hasData: true, lastExportAt: daysAgo(2), persistence: null }, now)).toBeNull();
+    expect(reminderOf(input({ persistence: null }), now)).toBeNull();
   });
 });
 

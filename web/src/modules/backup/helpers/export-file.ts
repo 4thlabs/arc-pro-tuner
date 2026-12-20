@@ -1,4 +1,4 @@
-import { emptySnapshot, sanitizeSnapshot, type StorageSnapshot } from "#libs/storage";
+import { sanitizeSnapshot, type StorageSnapshot } from "#libs/storage";
 import {
   type CarSettings,
   sanitizeCars,
@@ -16,8 +16,11 @@ export type ExportData = {
   presets: UserPresets;
   /** The settings of the 6 cars; null when the file has none. */
   cars: CarSettings[] | null;
-  /** The records of the personal storage; empty in a version 1 file. */
-  records: StorageSnapshot;
+  /**
+   * The records of the personal storage; null when the file holds none (version 1, or an export made while the
+   * storage could not be read): an import then leaves the records kept as they are, even when replacing.
+   */
+  records: StorageSnapshot | null;
 };
 
 /** The JSON of an export. */
@@ -30,12 +33,14 @@ export function exportJson({ presets, cars, records }: ExportData, appVersion: s
       app: appVersion,
       presets,
       cars,
-      ...records,
+      ...(records ?? {}),
     },
     null,
     2,
   );
 }
+
+const RECORD_KEYS = ["collection", "trackPieces", "layouts"] as const satisfies readonly (keyof StorageSnapshot)[];
 
 /** The export's file name, dated. */
 export const exportFileName = (now = new Date()) => `arc-tuner-${now.toISOString().slice(0, 10)}.json`;
@@ -55,6 +60,6 @@ export function parseExport(text: string): ExportData {
   return {
     presets: sanitizePresets(raw.presets),
     cars: sanitizeCars(raw.cars),
-    records: version >= 2 ? sanitizeSnapshot(data) : emptySnapshot(),
+    records: version >= 2 && RECORD_KEYS.some((key) => Object.hasOwn(data, key)) ? sanitizeSnapshot(data) : null,
   };
 }

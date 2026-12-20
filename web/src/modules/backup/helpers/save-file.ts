@@ -10,7 +10,8 @@ type SaveEnvironment = {
 
 /**
  * Offers `file` to the user: on a phone or a tablet, the share menu (to Drive, e-mail, Files…); elsewhere, a download.
- * A share the user closes is `cancelled`; a download cannot tell, so it is `saved`.
+ * A share the user closes is `cancelled`; a share the browser refuses falls back to a download. A download cannot tell
+ * whether the user kept the file, so it is `saved`.
  */
 export async function saveFile(
   file: File,
@@ -27,7 +28,8 @@ export async function saveFile(
       return "saved";
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return "cancelled";
-      throw error;
+      // Safari refuses to share once the click is too far behind (reading the data takes a moment): download instead.
+      if (!(error instanceof DOMException && error.name === "NotAllowedError")) throw error;
     }
   }
   if (!document) throw new Error("no page to download the file from");
