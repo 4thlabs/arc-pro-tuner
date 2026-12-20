@@ -33,8 +33,10 @@ src/routes/               TanStack Router file routes; a folder starting with `-
 
 ## State
 
-- A controller or store extends `Store<T>` (`#libs/store`): its state is replaced, never mutated, through
-  `setState`, and its methods are the only way to change it.
+- A store keeps data the user changes (`TuningStore`); a controller drives something: the powerbase, the race, the
+  export's files. A class whose state React reads extends `Store<T>` (`#libs/store`): its state is replaced, never
+  mutated, through `setState`, and its methods are the only way to change it. A controller with no state to show is
+  a plain class (`BackupController`).
 - The page's services are created once, in `src/page.ts`, above the router, so that moving between pages keeps the
   Bluetooth connection. `AppProviders` provides them; each area's hook (`useTrack`, `useTuning`…) reads its context
   and throws outside the providers.
@@ -42,7 +44,8 @@ src/routes/               TanStack Router file routes; a folder starting with `-
   again only when what they select changes.
 - What the page keeps (the profiles, the settings, the collection, the track pieces, the layouts) goes through
   `PersonalStorage` (`#libs/storage`), in IndexedDB, never IndexedDB directly. The page reads the profiles and settings
-  before it starts (`createPage`), and writes each change in the background, logging a write that fails. A change of
+  before it starts (`createPage`), and writes each change in the background, logging a write that fails. The
+  storage is the only copy: nothing keeps a second one in step, and an import loads the page again. A change of
   the stores is a new Dexie version (with an `upgrade` when the data must change), never an edit of one. What is read
   back is sanitized: storage may hold anything. Each kind of data kept is part of the export (`modules/backup`).
 - Only the debug flag stays in `localStorage` (`arc-tuner/debug/v1`): it is read before anything else.

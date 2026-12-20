@@ -1,117 +1,58 @@
 import {
-  browserPersistence,
-  type Persistence,
-  type PersistenceState,
   type PersonalStorage,
   type RestoreMode,
   recordCount,
   type SettingRecord,
   type StorageSnapshot,
 } from "#libs/storage";
-import { Store } from "#libs/store";
 import { type ExportData, exportFileName, exportJson, type UserRecords } from "#modules/backup/helpers/export-file.ts";
 import type { EventLog } from "#modules/common/api/event-log.ts";
 import { RACE_SETTING } from "#modules/race/api/race-controller.ts";
 import { CARS_SETTING, type TuningStore } from "#modules/tuning/api/tuning-store.ts";
-import { profileRecords } from "#modules/tuning/helpers/car-settings.ts";
-
-export type BackupState = {
-  /** Whether the browser may clear the data; null until read. */
-  persistence: PersistenceState | null;
-  lastExportAt: Date | null;
-  /** Whether the user has anything to lose: a profile, a tuned car, a record. */
-  hasData: boolean;
-};
+import { presetsOf, profileRecords, sanitizeCars } from "#modules/tuning/helpers/car-settings.ts";
 
 export type BackupOptions = {
   appVersion: string;
-  /** The browser's persistent storage, `navigator.storage` unless given. */
-  persistence?: Persistence;
-  /** Called once an import is written, for the page to take what it wrote. */
-  imported?: () => Promise<void>;
+  /** Loads the page again, once an import is written: it then starts from what the storage keeps. */
+  reload: () => void;
 };
 
 /**
- * The backup of the user's data: the export of everything to one file, its import, the date of the last export, and
- * the browser's persistent storage, asked for once there is data to keep. If the storage cannot be read, the export
- * still holds the profiles and the cars of the page.
+ * The backup of the user's data: the export of everything to one file, and its import. The storage is the only copy
+ * of the data: the export reads it, and the import writes it and loads the page again, which reads it.
  */
-export class BackupController extends Store<BackupState> {
+export class BackupController {
   readonly #tuning: TuningStore;
   readonly #storage: PersonalStorage;
   readonly #log: EventLog;
-  readonly #persistence: Persistence;
   readonly #appVersion: string;
-  readonly #imported: () => Promise<void>;
-  #records = 0;
-  #requested = false;
-  /** The read of the storage at start: an export or an import waits for it, so that it cannot undo theirs. */
-  #started: Promise<void> = Promise.resolve();
+  readonly #reload: () => void;
 
-  constructor(
-    tuning: TuningStore,
-    storage: PersonalStorage,
-    log: EventLog,
-    { appVersion, persistence = browserPersistence(), imported = async () => {} }: BackupOptions,
-  ) {
-    super({ persistence: null, lastExportAt: null, hasData: tuning.hasData() });
+  constructor(tuning: TuningStore, storage: PersonalStorage, log: EventLog, { appVersion, reload }: BackupOptions) {
     this.#tuning = tuning;
     this.#storage = storage;
     this.#log = log;
-    this.#persistence = persistence;
     this.#appVersion = appVersion;
-    this.#imported = imported;
+    this.#reload = reload;
   }
 
   /**
-   * Reads what the storage keeps, then asks for persistence if there is data. An export or an import waits for the
-   * read, never for the request: Firefox asks the user, who may never answer.
-   */
-  start(): Promise<void> {
-    this.#started = this.#read();
-    void this.#started.then(() => this.#protect());
-    return this.#started;
-  }
-
-  async #read() {
-    try {
-      const [lastExportAt, records, persistence] = await Promise.all([
-        this.#storage.lastExportAt(),
-        this.#storage.recordCount(),
-        this.#persistence.state(),
-      ]);
-      this.#records = records;
-      this.setState({ persistence, lastExportAt, hasData: this.#hasData() });
-    } catch {
-      // The page logged it when it read the settings.
-    }
-  }
-
-  /** The settings changed: there may be data to keep now. */
-  tuningChanged() {
-    const hasData = this.#hasData();
-    if (hasData === this.state.hasData) return;
-    this.setState({ ...this.state, hasData });
-    void this.#protect();
-  }
-
-  /**
-   * The file of an export of all the user's data. The profiles and the cars are the page's (what the storage keeps,
-   * as this tab last wrote it); the race's settings and the records are read from the storage.
+   * The file of an export of all the user's data, as the storage keeps it. If the storage cannot be read, the file
+   * holds the profiles and the cars of the page.
    */
   async createExport(now = new Date()): Promise<File> {
-    await this.#started;
-    const { presets, cars } = this.#tuning.state;
     let kept: StorageSnapshot | null = null;
     try {
       kept = await this.#storage.snapshot();
     } catch (error) {
       this.#log.add(`Records not exported, only the profiles and cars: ${messageOf(error)}`, "error");
     }
+    const setting = (key: string) => kept?.settings.find((entry) => entry.key === key)?.value;
+    const { presets, cars } = this.#tuning.state;
     const data: ExportData = {
-      presets,
-      cars: [...cars],
-      race: kept?.settings.find((setting) => setting.key === RACE_SETTING)?.value,
+      presets: kept ? presetsOf(kept.profiles) : presets,
+      cars: (kept && sanitizeCars(setting(CARS_SETTING))) ?? [...cars],
+      race: setting(RACE_SETTING),
       records: kept && { collection: kept.collection, trackPieces: kept.trackPieces, layouts: kept.layouts },
     };
     return new File([exportJson(data, this.#appVersion, now)], exportFileName(now), { type: "application/json" });
@@ -119,45 +60,28 @@ export class BackupController extends Store<BackupState> {
 
   /** The user saved an export: its date is kept. */
   async exported(now = new Date()) {
-    await this.#started;
     try {
       await this.#storage.setLastExportAt(now);
     } catch (error) {
       this.#log.add(`Export date not kept: ${messageOf(error)}`, "error");
     }
-    this.setState({ ...this.state, lastExportAt: now });
     this.#log.add("Export saved", "ok");
   }
 
   /**
    * Imports a parsed file, merged with the data kept or replacing it, all in one transaction: if it fails, nothing
-   * changed. A file with no records, or no race settings, leaves those as they are, even when replacing.
+   * changed. A file with no records, or no race settings, leaves those as they are, even when replacing. Once
+   * written, the page loads again.
    */
   async importData(data: ExportData, mode: RestoreMode) {
-    await this.#started;
     try {
       await this.#storage.restore(snapshotOf(data), mode);
-      this.#records = await this.#storage.recordCount();
-      await this.#imported();
     } catch (error) {
       this.#log.add(`Import failed: ${messageOf(error)}`, "error");
       return;
     }
-    this.setState({ ...this.state, hasData: this.#hasData() });
     this.#log.add(`Import (${mode}): ${importSummary(data)}`, "ok");
-    void this.#protect();
-  }
-
-  #hasData() {
-    return this.#tuning.hasData() || this.#records > 0;
-  }
-
-  /** Asks the browser, once a visit, to keep the data, when there is some and it may clear it. */
-  async #protect() {
-    if (this.#requested || !this.state.hasData || this.state.persistence !== "best-effort") return;
-    this.#requested = true;
-    const persistence = await this.#persistence.request();
-    this.setState({ ...this.state, persistence });
+    this.#reload();
   }
 }
 

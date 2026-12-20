@@ -26,7 +26,6 @@ async function renderRace() {
     history: createMemoryHistory({ initialEntries: ["/race"] }),
     personalStorage,
   });
-  closing.push(services.tuning);
   render(
     <AppProviders {...services}>
       <RouterProvider router={router} />

@@ -117,8 +117,6 @@ export class RaceController extends Store<RaceState> {
   #raw: ({ time: number; epoch: number } | null)[] = sixOf(null);
   /** The latest pass on the timeline, in ticks, and when it came, on `timers.now()`. */
   #latest: { time: number; at: number } | null = null;
-  /** Settings imported during a race, taken when it ends: until then the race keeps its own. */
-  #importedConfig: RaceConfig | null = null;
 
   constructor(track: RaceTrack, log: EventLog, settings: RaceSettings, timers: RaceTimers = browserTimers) {
     const config = sanitizeConfig(asConfig(settings.config));
@@ -151,22 +149,10 @@ export class RaceController extends Store<RaceState> {
     this.#save(next);
   }
 
-  /**
-   * Settings an import wrote: taken now in the setup, else when the race is left (back to the setup, or the next
-   * start). Until then the race and its results keep their own: the standings show the cars that raced.
-   */
-  reloadConfig(config: unknown) {
-    const imported = sanitizeConfig(asConfig(config));
-    if (this.state.phase === "setup") this.#patch({ config: imported });
-    else this.#importedConfig = imported;
-  }
-
   /** The lights, then green. The cars that do not race get no power. */
   start() {
-    if (this.state.phase !== "setup" && this.state.phase !== "finished") return;
-    this.#takeImportedConfig();
-    const { config } = this.state;
-    if (!config.cars.some(Boolean)) return;
+    const { phase, config } = this.state;
+    if ((phase !== "setup" && phase !== "finished") || !config.cars.some(Boolean)) return;
     this.#clearTimer();
     this.#elapsed = 0;
     this.#since = null;
@@ -224,13 +210,6 @@ export class RaceController extends Store<RaceState> {
     if (this.state.phase !== "finished") this.stop();
     this.#patch({ phase: "setup", lights: null, cars: newCars(), finishOrder: [] });
     this.#elapsed = 0;
-    this.#takeImportedConfig();
-  }
-
-  #takeImportedConfig() {
-    if (!this.#importedConfig) return;
-    this.#patch({ config: this.#importedConfig });
-    this.#importedConfig = null;
   }
 
   /** The start's 5 lights, the green a random while after the last: nobody can guess it. */

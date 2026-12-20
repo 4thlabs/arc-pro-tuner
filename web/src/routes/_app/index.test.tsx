@@ -1,11 +1,11 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppProviders } from "#app-providers.tsx";
 import { type Persistence, PersonalStorage } from "#libs/storage";
 import { type ExportData, exportJson } from "#modules/backup/helpers/export-file.ts";
-import { CARS_SETTING, type TuningStore } from "#modules/tuning/api/tuning-store.ts";
+import { CARS_SETTING } from "#modules/tuning/api/tuning-store.ts";
 import {
   defaultCars,
   presetProfile,
@@ -14,29 +14,41 @@ import {
 } from "#modules/tuning/helpers/car-settings.ts";
 import { createPage } from "#page.ts";
 
+/** A browser whose storage is persistent from the start. */
+const persisted: Persistence = { state: async () => "persisted", request: async () => "persisted" };
+
+let indexedDB: IDBFactory;
 let personalStorage: PersonalStorage;
-let tuningStore: TuningStore | null = null;
+/** How many times the page asked to be loaded again. */
+let reloads = 0;
+
+/** A storage on the test's IndexedDB, as the page opens it at each load. */
+function openStorage(persistence = persisted) {
+  personalStorage?.close();
+  personalStorage = new PersonalStorage({ indexedDB, IDBKeyRange, persistence });
+  return personalStorage;
+}
 
 beforeEach(() => {
   localStorage.clear();
   // An empty IndexedDB of its own for each test.
-  personalStorage = new PersonalStorage({ indexedDB: new IDBFactory(), IDBKeyRange });
+  indexedDB = new IDBFactory();
+  openStorage();
+  reloads = 0;
 });
 afterEach(() => {
   // Vitest runs without globals: Testing Library does not clean up by itself.
   cleanup();
-  tuningStore?.close();
   personalStorage.close();
 });
 
-/** A browser whose storage is persistent from the start. */
-const persisted: Persistence = { state: async () => "persisted", request: async () => "persisted" };
-
-async function renderPage(persistence: Persistence = persisted) {
+async function renderPage() {
   const { router, ...services } = await createPage({
     history: createMemoryHistory({ initialEntries: ["/"] }),
     personalStorage,
-    persistence,
+    reload: () => {
+      reloads += 1;
+    },
   });
   render(
     <AppProviders {...services}>
@@ -44,8 +56,15 @@ async function renderPage(persistence: Persistence = persisted) {
     </AppProviders>,
   );
   await screen.findByText("Car 1 · red");
-  tuningStore = services.tuning;
   return services;
+}
+
+/** Loads the page again, as the browser does once an import asked it to: from what the storage keeps. */
+async function reloadPage() {
+  await waitFor(() => expect(reloads).toBe(1));
+  cleanup();
+  openStorage();
+  return renderPage();
 }
 
 describe("the settings page", () => {
@@ -110,37 +129,50 @@ describe("the settings page", () => {
 
   it("imports a file merged: its profiles join the others, its cars replace the 6 cars", async () => {
     await keepProfiles({ Dry: presetProfile("punchy") });
-    const { tuning, log } = await renderPage();
+    await renderPage();
     const cars = defaultCars().map((car) => ({ ...car, power: 40 }));
 
     await importFile(exportFile({ presets: { Rain: presetProfile("soft") }, cars }), "Merge");
+    const { tuning } = await reloadPage();
 
-    // The message comes once the import is written and the page took it: the profiles may show before the cars.
-    await waitFor(() => expect(log.state[0]?.message).toBe("Import (merge): 1 profile(s), the settings of the 6 cars"));
     expect(Object.keys(tuning.state.presets).sort()).toEqual(["Dry", "Rain"]);
     expect(tuning.state.cars[0]?.power).toBe(40);
   });
 
-  it("imports a file replacing: only its profiles and records stay", async () => {
+  it("imports a file replacing: only its profiles and records stay, and its race settings", async () => {
     await keepProfiles({ Dry: presetProfile("punchy") });
     await personalStorage.restore({ trackPieces: [{ ref: "C8206", count: 4 }] }, "merge");
-    const { tuning } = await renderPage();
+    await renderPage();
     const records = { collection: [], trackPieces: [{ ref: "C8205", count: 8 }], layouts: [] };
+    const race = { mode: "time", minutes: 15 };
 
-    await importFile(exportFile({ presets: { Rain: presetProfile("soft") }, records }), "Replace");
+    await importFile(exportFile({ presets: { Rain: presetProfile("soft") }, race, records }), "Replace");
+    const { tuning, race: raced } = await reloadPage();
 
-    await waitFor(() => expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]));
+    expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]);
+    expect(raced.state.config).toMatchObject(race);
     expect((await personalStorage.snapshot()).trackPieces).toEqual([{ ref: "C8205", count: 8 }]);
   });
 
   it("imports a file of the first version, with no records", async () => {
-    const { tuning } = await renderPage();
+    await renderPage();
     const presets = { Rain: presetProfile("soft") };
     const first = JSON.stringify({ format: "arc-tuner", version: 1, presets, cars: null });
 
     await importFile(new File([first], "old.json"), "Merge");
+    const { tuning } = await reloadPage();
 
-    await waitFor(() => expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]));
+    expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]);
+  });
+
+  it("does not import during a race, which loading the page again would end", async () => {
+    const { race } = await renderPage();
+    act(() => {
+      race.setConfig({ cars: [true, false, false, false, false, false] });
+      race.start();
+    });
+
+    expect((screen.getByRole("button", { name: "Import" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it("refuses a file of a newer version", async () => {
@@ -173,14 +205,14 @@ describe("the settings page", () => {
 
   it("asks the browser to keep the data once there is some", async () => {
     let requested = 0;
-    const bestEffort: Persistence = {
+    openStorage({
       state: async () => "best-effort",
       request: async () => {
         requested++;
         return "best-effort";
       },
-    };
-    const { tuning } = await renderPage(bestEffort);
+    });
+    const { tuning } = await renderPage();
     expect(requested).toBe(0);
 
     tuning.savePreset(1, "Rain");

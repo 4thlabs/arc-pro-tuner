@@ -1,5 +1,6 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Persistence } from "./persistence.ts";
 import { PersonalStorage } from "./personal-storage.ts";
 import { emptySnapshot, type StorageSnapshot } from "./records.ts";
 
@@ -8,9 +9,11 @@ afterEach(() => {
   for (const storage of opened.splice(0)) storage.close();
 });
 
+const unsupported: Persistence = { state: async () => "unsupported", request: async () => "unsupported" };
+
 /** A storage on an IndexedDB of its own, empty. */
-function openStorage(indexedDB = new IDBFactory()) {
-  const storage = new PersonalStorage({ indexedDB, IDBKeyRange });
+function openStorage(indexedDB = new IDBFactory(), persistence = unsupported) {
+  const storage = new PersonalStorage({ indexedDB, IDBKeyRange, persistence });
   opened.push(storage);
   return storage;
 }
@@ -108,24 +111,32 @@ describe("PersonalStorage", () => {
     expect(await storage.lastExportAt()).toEqual(date);
   });
 
-  it("tells the profiles another tab changed", async () => {
-    const indexedDB = new IDBFactory();
-    const one = openStorage(indexedDB);
-    const two = openStorage(indexedDB);
-    const seen: string[][] = [];
-    const stop = one.watchProfiles(
-      (profiles) => seen.push(profiles.map((profile) => profile.name)),
-      (error) => {
-        throw error;
+  it("asks the browser to keep the data once it keeps something, once a visit", async () => {
+    let requests = 0;
+    const persistence: Persistence = {
+      state: async () => "best-effort",
+      request: async () => {
+        requests += 1;
+        return "persisted";
       },
-    );
-    await one.putProfile({ name: "Dry", max: 90 });
-    await expect.poll(() => seen.at(-1)).toEqual(["Dry"]);
+    };
+    const storage = openStorage(new IDBFactory(), persistence);
 
-    await two.putProfile({ name: "Rain", max: 80 });
+    await storage.setLastExportAt(new Date());
+    expect(requests).toBe(0);
+    await storage.putSetting("cars", []);
+    await storage.putProfile({ name: "Wet" });
+    await vi.waitFor(() => expect(requests).toBe(1));
+  });
 
-    await expect.poll(() => seen.at(-1)).toEqual(["Dry", "Rain"]);
-    stop();
+  it("does not wait for the browser to answer", async () => {
+    const asking: Persistence = { state: async () => "best-effort", request: () => new Promise(() => {}) };
+    const storage = openStorage(new IDBFactory(), asking);
+
+    await storage.putSetting("race", { mode: "laps" });
+    await storage.putSetting("race", { mode: "time" });
+
+    expect(await storage.setting("race")).toEqual({ mode: "time" });
   });
 
   it("keeps the settings", async () => {

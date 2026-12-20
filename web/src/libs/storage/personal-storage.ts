@@ -1,4 +1,5 @@
-import { Dexie, type EntityTable, liveQuery } from "dexie";
+import { Dexie, type EntityTable } from "dexie";
+import { browserPersistence, type Persistence } from "./persistence.ts";
 import {
   type CollectionCar,
   type Layout,
@@ -42,17 +43,25 @@ export type PersonalStorageOptions = {
   indexedDB?: IDBFactory;
   /** The `IDBKeyRange` that goes with `indexedDB`. */
   IDBKeyRange?: typeof IDBKeyRange;
+  /** The browser's persistent storage, `navigator.storage` unless given. */
+  persistence?: Persistence;
 };
 
 /**
  * The user's data in the browser's IndexedDB: the profiles they saved, the page's settings, the collection, the track
  * pieces owned, the layouts, and the date of the last export. The page's areas go through it; none of them opens
- * IndexedDB itself.
+ * IndexedDB itself. It is the only copy: the page reads it once, when it starts (again after an import, by loading
+ * the page again), and writes each change to it.
+ *
+ * Once it keeps something of the user's, it asks the browser, once a visit, not to clear it.
  */
 export class PersonalStorage {
   readonly #db: Database;
+  readonly #persistence: Persistence;
+  #protected = false;
 
-  constructor({ name = DATABASE_NAME, indexedDB, IDBKeyRange }: PersonalStorageOptions = {}) {
+  constructor({ name = DATABASE_NAME, indexedDB, IDBKeyRange, persistence }: PersonalStorageOptions = {}) {
+    this.#persistence = persistence ?? browserPersistence();
     // Only the options given: Dexie takes the browser's IndexedDB when they are absent.
     const db = new Dexie(name, { ...(indexedDB && { indexedDB }), ...(IDBKeyRange && { IDBKeyRange }) }) as Database;
     // A change of the stores is a new version, never an edit of this one: Dexie upgrades the users' databases.
@@ -72,18 +81,10 @@ export class PersonalStorage {
     return this.#db.profiles.toArray();
   }
 
-  /**
-   * Calls `listener` with the profiles now, then each time they change, in this tab or another one. Returns the
-   * function that stops it.
-   */
-  watchProfiles(listener: (profiles: ProfileRecord[]) => void, onError: (error: unknown) => void): () => void {
-    const subscription = liveQuery(() => this.#db.profiles.toArray()).subscribe({ next: listener, error: onError });
-    return () => subscription.unsubscribe();
-  }
-
   /** Saves a profile, replacing one of the same name. */
   async putProfile(profile: ProfileRecord): Promise<void> {
     await this.#db.profiles.put(profile);
+    this.#protect();
   }
 
   async deleteProfile(name: string): Promise<void> {
@@ -97,6 +98,7 @@ export class PersonalStorage {
 
   async putSetting(key: string, value: unknown): Promise<void> {
     await this.#db.settings.put({ key, value });
+    this.#protect();
   }
 
   /** Every record, for an export. */
@@ -141,6 +143,7 @@ export class PersonalStorage {
         db.layouts.bulkPut(layouts),
       ]);
     });
+    this.#protect();
     return recordCount({ profiles, settings, collection, trackPieces, layouts });
   }
 
@@ -159,5 +162,20 @@ export class PersonalStorage {
   /** Closes the database: tests close theirs. */
   close() {
     this.#db.close();
+  }
+
+  /**
+   * Asks the browser to keep the data if it may clear it, once a visit. Never awaited by a write: Firefox asks the
+   * user, who may never answer.
+   */
+  #protect() {
+    if (this.#protected) return;
+    this.#protected = true;
+    const persistence = this.#persistence;
+    void (async () => {
+      if ((await persistence.state()) === "best-effort") await persistence.request();
+    })().catch(() => {
+      // The browser refused: the data stays, the export is the backup.
+    });
   }
 }

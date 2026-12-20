@@ -1,19 +1,20 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, describe, expect, it } from "vitest";
-import { emptySnapshot, type Persistence, PersonalStorage, type ProfileRecord } from "#libs/storage";
+import { emptySnapshot, type Persistence, PersonalStorage } from "#libs/storage";
 import { BackupController } from "#modules/backup/api/backup-controller.ts";
 import { type ExportData, parseExport } from "#modules/backup/helpers/export-file.ts";
 import { EventLog } from "#modules/common/api/event-log.ts";
+import { RACE_SETTING } from "#modules/race/api/race-controller.ts";
 import { CARS_SETTING, TuningStore } from "#modules/tuning/api/tuning-store.ts";
 import { sanitizeProfile } from "#modules/tuning/helpers/car-settings.ts";
 import { PRESETS } from "#modules/tuning/helpers/presets.ts";
 
-const closing: { close(): void }[] = [];
+const opened: PersonalStorage[] = [];
 afterEach(() => {
-  for (const opened of closing.splice(0)) opened.close();
+  for (const storage of opened.splice(0)) storage.close();
 });
 
-const persisted: Persistence = { state: async () => "persisted", request: async () => "persisted" };
+const unsupported: Persistence = { state: async () => "unsupported", request: async () => "unsupported" };
 
 /** A storage on an IndexedDB of its own, or on one that cannot be opened (`broken`). */
 function openStorage(broken = false) {
@@ -22,26 +23,32 @@ function openStorage(broken = false) {
       throw new DOMException("storage blocked", "SecurityError");
     },
   } as unknown as IDBFactory; // the one method Dexie calls to open
-  const storage = new PersonalStorage({ indexedDB: broken ? unavailable : new IDBFactory(), IDBKeyRange });
-  closing.push(storage);
+  const indexedDB = broken ? unavailable : new IDBFactory();
+  const storage = new PersonalStorage({ indexedDB, IDBKeyRange, persistence: unsupported });
+  opened.push(storage);
   return storage;
 }
 
-async function createBackup({ storage = openStorage(), persistence = persisted } = {}) {
+/** The backup as the page creates it, with the tuning read from the storage, and a count of the page's reloads. */
+async function createBackup(storage = openStorage()) {
   const log = new EventLog();
   // A storage that cannot be opened reads nothing, as the page then starts.
-  const [profiles, cars] = await Promise.all([storage.profiles(), storage.setting(CARS_SETTING)]).catch(
-    (): [ProfileRecord[], unknown] => [[], undefined],
-  );
-  const tuning = new TuningStore({ profiles, cars }, storage, log);
-  closing.push(tuning);
+  const [profiles, cars] = await Promise.all([storage.profiles(), storage.setting(CARS_SETTING)]).catch(() => [
+    [],
+    undefined,
+  ]);
+  const tuning = new TuningStore({ profiles: profiles ?? [], cars }, storage, log);
+  const reloads = { count: 0 };
   const backup = new BackupController(tuning, storage, log, {
-    persistence,
     appVersion: "test",
-    imported: () => tuning.reload(),
+    reload: () => {
+      reloads.count += 1;
+    },
   });
-  return { tuning, log, storage, backup };
+  return { tuning, log, storage, backup, reloads };
 }
+
+const exportOf = async (backup: BackupController) => parseExport(await (await backup.createExport()).text());
 
 const profile = sanitizeProfile({ max: 70 });
 const file = (data: Partial<ExportData>): ExportData => ({
@@ -55,106 +62,88 @@ const file = (data: Partial<ExportData>): ExportData => ({
 describe("BackupController", () => {
   it("exports the user's profiles only, never the built-in ones", async () => {
     const { tuning, backup } = await createBackup();
-    await backup.start();
     tuning.applyPreset(1, "soft");
     tuning.savePreset(2, "Rain");
 
-    const exported = parseExport(await (await backup.createExport()).text());
+    const exported = await exportOf(backup);
 
     expect(Object.keys(exported.presets)).toEqual(["Rain"]);
     for (const builtIn of Object.values(PRESETS)) expect(exported.presets).not.toHaveProperty(builtIn.label);
     expect(exported.cars?.[0]?.preset).toBe("soft");
   });
 
-  it("exports the race settings and the records the storage keeps", async () => {
+  it("exports what the storage keeps: the race settings, the records, a profile another tab saved", async () => {
     const { storage, backup } = await createBackup();
-    await storage.putSetting("race", { mode: "time", minutes: 8 });
+    await storage.putSetting(RACE_SETTING, { mode: "time", minutes: 8 });
     await storage.restore({ trackPieces: [{ ref: "C8205", count: 8 }] }, "merge");
-    await backup.start();
+    await storage.putProfile({ ...profile, name: "Dry" });
 
-    const exported = parseExport(await (await backup.createExport()).text());
+    const exported = await exportOf(backup);
 
     expect(exported.race).toEqual({ mode: "time", minutes: 8 });
     expect(exported.records?.trackPieces).toEqual([{ ref: "C8205", count: 8 }]);
+    expect(Object.keys(exported.presets)).toEqual(["Dry"]);
   });
 
   it("still exports the profiles and cars of the page when the storage cannot be opened", async () => {
-    const { tuning, backup } = await createBackup({ storage: openStorage(true) });
-    await backup.start();
+    const { tuning, backup } = await createBackup(openStorage(true));
     tuning.savePreset(1, "Dry");
+    tuning.setDrive(2, "power", 40);
 
-    const exported = parseExport(await (await backup.createExport()).text());
+    const exported = await exportOf(backup);
 
     expect(Object.keys(exported.presets)).toEqual(["Dry"]);
+    expect(exported.cars?.[1]?.power).toBe(40);
     expect(exported.records).toBeNull();
   });
 
-  it("changes nothing when an import cannot be written", async () => {
-    const { tuning, log, backup } = await createBackup({ storage: openStorage(true) });
-    await backup.start();
+  it("keeps the date of an export", async () => {
+    const { storage, backup } = await createBackup();
+    const date = new Date("2026-12-20T16:00:00.000Z");
 
-    await backup.importData(file({ presets: { Rain: profile } }), "merge");
+    await backup.exported(date);
 
-    expect(tuning.state.presets).toEqual({});
-    expect(log.state[0]).toMatchObject({ level: "error", message: expect.stringMatching(/^Import failed/) });
+    expect(await storage.lastExportAt()).toEqual(date);
   });
 
-  it("imports profiles, cars and records together, and the page takes them", async () => {
-    const { tuning, storage, backup } = await createBackup();
-    await backup.start();
+  it("imports profiles, cars and records together, then loads the page again", async () => {
+    const { storage, log, backup, reloads } = await createBackup();
     const car = { ...profile, power: 40, brake: 0, paceSpeed: 30, preset: "user:Rain" };
     const cars = Array.from({ length: 6 }, () => car);
     // A whole snapshot as records: its empty profiles must not replace the file's.
     const records = { ...emptySnapshot(), trackPieces: [{ ref: "C8205", count: 8 }] };
 
-    await backup.importData(file({ presets: { Rain: profile }, cars, records }), "merge");
+    await backup.importData(file({ presets: { Rain: profile }, cars, race: { mode: "laps" }, records }), "merge");
 
-    expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]);
-    expect(tuning.state.cars[0]).toMatchObject({ power: 40, preset: "user:Rain" });
+    expect((await storage.profiles()).map(({ name }) => name)).toEqual(["Rain"]);
     expect(await storage.setting(CARS_SETTING)).toHaveLength(6);
+    expect(await storage.setting(RACE_SETTING)).toEqual({ mode: "laps" });
     expect((await storage.snapshot()).trackPieces).toEqual([{ ref: "C8205", count: 8 }]);
+    expect(log.state[0]?.message).toBe(
+      "Import (merge): 1 profile(s), the settings of the 6 cars, the race settings, 1 record(s)",
+    );
+    expect(reloads.count).toBe(1);
   });
 
-  it("leaves the records alone when replacing from a file that has none", async () => {
-    const { storage, backup } = await createBackup();
-    await storage.restore({ trackPieces: [{ ref: "C8205", count: 8 }] }, "replace");
-    await backup.start();
+  it("changes nothing, and stays on the page, when an import cannot be written", async () => {
+    const { log, backup, reloads } = await createBackup(openStorage(true));
 
-    await backup.importData(file({}), "replace");
-
-    expect((await storage.snapshot()).trackPieces).toEqual([{ ref: "C8205", count: 8 }]);
-    expect(backup.state.hasData).toBe(true);
-  });
-
-  it("keeps an export made while the storage was still being read", async () => {
-    let answer = (_state: "persisted") => {};
-    const slow: Persistence = {
-      state: () => new Promise((resolve) => (answer = resolve)),
-      request: async () => "persisted",
-    };
-    const { backup } = await createBackup({ persistence: slow });
-    const started = backup.start();
-    const date = new Date("2026-12-20T16:00:00.000Z");
-
-    const exported = backup.exported(date);
-    answer("persisted");
-    await Promise.all([started, exported]);
-
-    expect(backup.state).toMatchObject({ persistence: "persisted", lastExportAt: date });
-  });
-
-  it("exports and imports while the browser still asks the user to keep the data", async () => {
-    // Firefox asks the user, who may never answer.
-    const asking: Persistence = { state: async () => "best-effort", request: () => new Promise(() => {}) };
-    const { storage, tuning, backup } = await createBackup({ persistence: asking });
-    await storage.putProfile({ name: "Dry", ...profile });
-    await tuning.reload();
-
-    await backup.start();
-    const exported = parseExport(await (await backup.createExport()).text());
     await backup.importData(file({ presets: { Rain: profile } }), "merge");
 
-    expect(Object.keys(exported.presets)).toEqual(["Dry"]);
-    expect(Object.keys(tuning.state.presets).sort()).toEqual(["Dry", "Rain"]);
+    expect(log.state[0]).toMatchObject({ level: "error", message: expect.stringMatching(/^Import failed/) });
+    expect(reloads.count).toBe(0);
+  });
+
+  it("leaves the cars, the race settings and the records when the file has none, even replacing", async () => {
+    const { storage, backup } = await createBackup();
+    await storage.putSetting(CARS_SETTING, [{ power: 40 }]);
+    await storage.putSetting(RACE_SETTING, { mode: "time" });
+    await storage.restore({ trackPieces: [{ ref: "C8205", count: 8 }] }, "replace");
+
+    await backup.importData(file({ presets: { Rain: profile } }), "replace");
+
+    expect(await storage.setting(CARS_SETTING)).toEqual([{ power: 40 }]);
+    expect(await storage.setting(RACE_SETTING)).toEqual({ mode: "time" });
+    expect((await storage.snapshot()).trackPieces).toEqual([{ ref: "C8205", count: 8 }]);
   });
 });
