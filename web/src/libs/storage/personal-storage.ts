@@ -105,12 +105,16 @@ export class PersonalStorage {
 
   /**
    * Reads and writes the profiles and settings in one transaction: a change made from what is kept, never from an
-   * older copy. `change` only awaits the writer's methods.
+   * older copy. `change` only awaits the writer's methods; what it returns (what it read last, say) is what `update`
+   * resolves to, once written.
    */
-  async update(change: (writer: StorageWriter) => Promise<void>): Promise<void> {
+  async update<T>(change: (writer: StorageWriter) => Promise<T>): Promise<T> {
     const db = this.#db;
-    await db.transaction("rw", [db.profiles, db.settings], (transaction) => change(writerOf(transaction)));
+    const result = await db.transaction("rw", [db.profiles, db.settings], (transaction) =>
+      change(writerOf(transaction)),
+    );
     this.#protect();
+    return result;
   }
 
   /** The profiles, unchecked: their fields are the tuning area's to check. */

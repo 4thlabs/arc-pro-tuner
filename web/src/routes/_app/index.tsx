@@ -21,9 +21,11 @@ function TuningPage() {
   const laps = useTrackState((state) => state.laps);
   const pace = useTrackState((state) => state.pace);
 
-  const sendProfile = (carId: number) => {
+  // The curve as written: a change still being written goes first.
+  const sendProfile = async (carId: number) => {
+    await tuning.settled();
     const car = tuning.state.cars[carId - 1];
-    return car ? track.sendProfile(carId, car.values) : Promise.resolve();
+    if (car) await track.sendProfile(carId, car.values);
   };
 
   const sendAll = async () => {

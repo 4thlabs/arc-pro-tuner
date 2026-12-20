@@ -13,8 +13,8 @@ type CurveCanvasProps = {
   color: string;
   /** The live trigger notch, or null without a controller. */
   trigger: number | null;
-  /** A curve drawn with a finger or the mouse, once the pointer is up: resolves to whether it was written. */
-  onDraw: (values: number[]) => Promise<boolean>;
+  /** A curve drawn with a finger or the mouse, once the pointer is up: settles once written (or not). */
+  onDraw: (values: number[]) => Promise<unknown>;
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -22,16 +22,11 @@ const clamp = (value: number, min: number, max: number) => Math.min(max, Math.ma
 /** The throttle curve: trigger notch to output. It can be drawn on. */
 export function CurveCanvas({ values, power, color, trigger, onDraw }: CurveCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  // The curve being drawn, then kept until the storage gives it back (or could not write it): the old one must not
-  // flash, and a stroke drawn meanwhile adds to it.
+  // The curve being drawn, then kept until written (or not): the state then shows what is kept. The old one must not
+  // flash meanwhile, and a stroke drawn meanwhile adds to it.
   const [draft, setDraft] = useState<number[] | null>(null);
-  const drawing = useRef(false);
   const last = useRef<{ i: number; v: number } | null>(null);
   const shown = draft ?? values;
-
-  useEffect(() => {
-    if (draft && !drawing.current && draft.every((v, i) => v === values[i])) setDraft(null);
-  }, [draft, values]);
 
   useEffect(() => {
     const ctx = canvasRef.current?.getContext("2d");
@@ -69,7 +64,6 @@ export function CurveCanvas({ values, power, color, trigger, onDraw }: CurveCanv
       height={HEIGHT}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
-        drawing.current = true;
         last.current = null;
         paint(event, draft ?? values);
       }}
@@ -77,7 +71,6 @@ export function CurveCanvas({ values, power, color, trigger, onDraw }: CurveCanv
         if (draft && event.currentTarget.hasPointerCapture(event.pointerId)) paint(event, draft);
       }}
       onPointerUp={() => {
-        drawing.current = false;
         last.current = null;
         if (!draft) return;
         // Nothing changed: nothing to write, nor to wait for.
@@ -85,11 +78,8 @@ export function CurveCanvas({ values, power, color, trigger, onDraw }: CurveCanv
           setDraft(null);
           return;
         }
-        // If it could not be written, the kept curve shows again.
         const drawn = draft;
-        void onDraw(drawn).then((written) => {
-          if (!written) setDraft((current) => (current === drawn ? null : current));
-        });
+        void onDraw(drawn).finally(() => setDraft((current) => (current === drawn ? null : current)));
       }}
     />
   );

@@ -45,13 +45,13 @@ src/routes/               TanStack Router file routes; a folder starting with `-
 - What the page keeps (the profiles, the settings, the collection, the track pieces, the layouts) goes through
   `PersonalStorage` (`#libs/storage`), in IndexedDB, never IndexedDB directly. It is the only copy, and the data goes
   one way: a method writes its change to the storage (`update`, which reads what is kept and writes in one
-  transaction, never from what the page shows); the storage tells what changed (`watch`), from this tab, an import
-  or another tab; the stores show it, and those who need it (the Command sent to the powerbase) keep the last value
-  they were told, read-only. A store of kept data never changes its state from a method: only what the storage
-  tells does. A field being edited shows its
-  draft until the storage gives the value back (`useDraft`). A change of the stores is a new Dexie version (with an
-  `upgrade` when the data must change), never an edit of one. What is read back is sanitized: storage may hold
-  anything. Each kind of data kept is part of the export (`modules/backup`).
+  transaction, never from what the page shows), and shows what the transaction read last; the storage tells what
+  changed (`watch`), from this tab, an import or another tab; the stores show it, and those who need it (the Command
+  sent to the powerbase) keep the last value they were told, read-only. A store of kept data never sets its state
+  from what it was asked: only from what the storage gives back. A field being edited shows its draft until its
+  change is written (`useDraft`); what reads the state for a change just made waits for it (`settled`). A change of
+  the stores is a new Dexie version (with an `upgrade` when the data must change), never an edit of one. What is
+  read back is sanitized: storage may hold anything. Each kind of data kept is part of the export (`modules/backup`).
 - Only the debug flag stays in `localStorage` (`arc-tuner/debug/v1`): it is read before anything else.
 
 ## React

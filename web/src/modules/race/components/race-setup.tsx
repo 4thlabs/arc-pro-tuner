@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect } from "react";
+import { type CSSProperties, useEffect, useRef } from "react";
 import { CAR_COUNT } from "#libs/powerbase";
 import { carColor } from "#modules/common/helpers/car-colors.ts";
 import { useDraft } from "#modules/common/hooks/use-draft.ts";
@@ -23,9 +23,12 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
   const saving = useRaceState((state) => state.saving);
   const anyPresent = present.some(Boolean);
 
-  // Nobody picked yet: the cars whose controller is plugged in.
+  // Nobody picked yet: the cars whose controller is plugged in. Once: the page renders again while it is written.
+  const picked = useRef(false);
   useEffect(() => {
-    if (!config.cars.some(Boolean) && anyPresent) void race.pickPresentCars(present);
+    if (picked.current || config.cars.some(Boolean) || !anyPresent) return;
+    picked.current = true;
+    void race.pickPresentCars(present);
   }, [config.cars, anyPresent, present, race]);
 
   const mode = (value: RaceMode, label: string) => (
@@ -40,7 +43,7 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
   );
 
   const length = config.mode === "laps" ? "laps" : "minutes";
-  // What is typed, even empty or out of the limits while typing: the value kept shows once the field is left.
+  // What is typed, shown until written; emptied, until the field is left.
   const typed = useDraft(String(config[length]));
 
   return (
@@ -62,8 +65,9 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
             max={RACE_LIMITS[length].max}
             value={typed.shown}
             onChange={(event) => {
-              typed.edit(event.target.value);
-              if (event.target.value !== "") void race.setConfig({ [length]: Number(event.target.value) });
+              const value = event.target.value;
+              // Emptied to type another number: nothing to write yet.
+              typed.edit(value, value === "" ? undefined : race.setConfig({ [length]: Number(value) }));
             }}
             onBlur={typed.done}
           />

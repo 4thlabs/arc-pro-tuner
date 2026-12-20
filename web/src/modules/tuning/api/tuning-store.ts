@@ -1,5 +1,5 @@
 import { buildProfile, type CurveSettings } from "#libs/powerbase";
-import type { PersonalStorage, StorageWriter } from "#libs/storage";
+import type { PersonalStorage, ProfileRecord, StorageWriter } from "#libs/storage";
 import { Store } from "#libs/store";
 import type { EventLog } from "#modules/common/api/event-log.ts";
 import {
@@ -25,9 +25,10 @@ export type TuningState = { cars: readonly CarSettings[]; presets: UserPresets }
 
 /**
  * The settings of the 6 cars and the user's saved profiles. They are kept in the personal storage (IndexedDB), their
- * only copy: the state is what the storage holds, shown as it changes (from this tab, an import or another tab), and
- * each method writes its change to the storage, from what the storage holds. A change that cannot be written is not
- * shown, and the first such error is logged. The built-in presets are in the code, never stored.
+ * only copy: the state is what the storage holds, shown as it changes (from this tab, an import or another tab). Each
+ * method writes its change to the storage, from what the storage holds, and shows what the storage then holds, read
+ * in the same transaction. A change that cannot be written is not shown, and is logged. The built-in presets are in
+ * the code, never stored.
  */
 export class TuningStore extends Store<TuningState> {
   readonly #storage: PersonalStorage;
@@ -37,6 +38,8 @@ export class TuningStore extends Store<TuningState> {
   #writeFailed = false;
   /** Settles once the state holds what the storage keeps, or the storage could not be read. */
   readonly ready: Promise<void>;
+  /** The changes being written. */
+  readonly #writing = new Set<Promise<boolean>>();
 
   constructor(storage: PersonalStorage, log: EventLog) {
     super({ presets: {}, cars: defaultCars() });
@@ -45,11 +48,9 @@ export class TuningStore extends Store<TuningState> {
     let loaded = () => {};
     this.ready = new Promise((resolve) => (loaded = resolve));
     this.#stopWatching = storage.watch(
-      async () => ({ profiles: await storage.profiles(), cars: await storage.setting(CARS_SETTING) }),
-      ({ profiles, cars }) => {
-        const presets = presetsOf(profiles);
-        // A car whose profile is gone keeps its curve, as `custom`.
-        this.setState({ presets, cars: withKnownPresets(sanitizeCars(cars) ?? defaultCars(), presets) });
+      () => readKept(storage),
+      (kept) => {
+        this.#show(kept);
         loaded();
       },
       (error) => {
@@ -57,6 +58,11 @@ export class TuningStore extends Store<TuningState> {
         loaded();
       },
     );
+  }
+
+  /** Settles once the changes made so far are written (or could not be): the state then shows them. */
+  async settled(): Promise<void> {
+    await Promise.all(this.#writing);
   }
 
   /** Stops showing the storage's changes: tests stop theirs. */
@@ -141,9 +147,27 @@ export class TuningStore extends Store<TuningState> {
    * slider moved fast ends on its last value. A failure is logged: each time with `failure` (a profile, which the
    * user asked for once), else the first time only (a slider sends many).
    */
-  async #change(change: (writer: StorageWriter) => Promise<void>, failure?: string): Promise<boolean> {
+  #change(change: (writer: StorageWriter) => Promise<void>, failure?: string): Promise<boolean> {
+    const written = this.#write(change, failure);
+    this.#writing.add(written);
+    void written.then(() => this.#writing.delete(written));
+    return written;
+  }
+
+  /** What the storage keeps: a car whose profile is gone keeps its curve, as `custom`. */
+  #show({ profiles, cars }: Kept) {
+    const presets = presetsOf(profiles);
+    this.setState({ presets, cars: withKnownPresets(sanitizeCars(cars) ?? defaultCars(), presets) });
+  }
+
+  async #write(change: (writer: StorageWriter) => Promise<void>, failure?: string): Promise<boolean> {
     try {
-      await this.#storage.update(change);
+      this.#show(
+        await this.#storage.update(async (writer) => {
+          await change(writer);
+          return readKept(writer);
+        }),
+      );
       return true;
     } catch (error) {
       if (failure) {
@@ -156,6 +180,14 @@ export class TuningStore extends Store<TuningState> {
     }
   }
 }
+
+/** What the store shows, as the storage keeps it, unchecked. */
+type Kept = { profiles: ProfileRecord[]; cars: unknown };
+
+const readKept = async (storage: Pick<StorageWriter, "profiles" | "setting">): Promise<Kept> => ({
+  profiles: await storage.profiles(),
+  cars: await storage.setting(CARS_SETTING),
+});
 
 const readCars = async (writer: StorageWriter) => sanitizeCars(await writer.setting(CARS_SETTING)) ?? defaultCars();
 

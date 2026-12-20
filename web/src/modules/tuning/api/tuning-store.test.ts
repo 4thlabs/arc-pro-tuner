@@ -1,6 +1,6 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildProfile } from "#libs/powerbase";
+import { buildProfile, PROFILE_LENGTH } from "#libs/powerbase";
 import { type Persistence, PersonalStorage } from "#libs/storage";
 import { EventLog } from "#modules/common/api/event-log.ts";
 import { CARS_SETTING, TuningStore } from "#modules/tuning/api/tuning-store.ts";
@@ -134,5 +134,16 @@ describe("TuningStore", () => {
       "Profile “Wet” not saved",
       "Settings not saved in this browser",
     ]);
+  });
+
+  it("shows a change once written, before the storage tells its watchers", async () => {
+    const tuning = await loadTuning(openStorage());
+
+    void tuning.setDrive(1, "power", 40);
+    void tuning.setValues(2, Array(PROFILE_LENGTH).fill(9));
+    await tuning.settled();
+
+    expect(tuning.state.cars[0]?.power).toBe(40);
+    expect(tuning.state.cars[1]?.values[0]).toBe(9);
   });
 });
