@@ -1,1 +1,1 @@
-export { Store } from "./store.ts";
+export { type ReadonlyStore, Store } from "./store.ts";

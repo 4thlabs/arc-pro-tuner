@@ -10,7 +10,7 @@ runs from GitHub Pages, and its data (profiles, settings) stays in the browser's
 
 ```
 web/                    the page (React, TanStack Router, Vite) and the debug server
-  src/libs/             framework-free code: the powerbase's protocol and connection, the store
+  src/libs/             framework-free code: the powerbase's protocol and connection, the store (on Zustand)
   src/modules/<area>/   one area of the page: api, components, helpers, hooks
   src/routes/           the pages, one file each (TanStack Router file routes)
   src/service-worker/   the offline cache

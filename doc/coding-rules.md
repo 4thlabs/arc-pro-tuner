@@ -33,13 +33,15 @@ src/routes/               TanStack Router file routes; a folder starting with `-
 
 ## State
 
-- A controller or store extends `Store<T>` (`#libs/store`): its state is replaced, never mutated, through
-  `setState`, and its methods are the only way to change it.
+- A controller or store extends `Store<T>` (`#libs/store`), which keeps its state in a Zustand store of its own:
+  one store per controller, never one for the whole page. The state is replaced, never mutated, through `setState`,
+  and the class's methods are the only way to change it.
 - The page's services are created once, in `src/page.ts`, above the router, so that moving between pages keeps the
   Bluetooth connection. `AppProviders` provides them; each area's hook (`useTrack`, `useTuning`…) reads its context
   and throws outside the providers.
-- Components read state with the area's selector hook (`useTrackState((state) => state.powered)`): they render
-  again only when what they select changes.
+- Components read state with the area's selector hook (`useTrackState((state) => state.powered)`), on Zustand's
+  `useStore`: they render again only when what they select changes. A selector returns a piece of the state as it is;
+  one that builds an object (several pieces at once) goes through Zustand's `useShallow`.
 - What the page keeps goes to `localStorage`, under a versioned key (`arc-tuner/<what>/v1`), and is sanitized when
   read back: storage may hold anything.
 
