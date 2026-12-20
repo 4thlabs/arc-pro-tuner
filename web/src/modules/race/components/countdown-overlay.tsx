@@ -16,7 +16,7 @@ type CountdownOverlayProps = {
 };
 
 /**
- * The countdown over the whole screen: the gantry, a beep for each red light, then all green and "GO !" a moment. The
+ * The countdown over the whole screen: the gantry, a beep for each red light, then all green and "GO!" a moment. The
  * sounds are set ahead from the lights' plan, so that they are heard with the lights and not after them.
  */
 export function CountdownOverlay({ lights, greens, onCancel }: CountdownOverlayProps) {

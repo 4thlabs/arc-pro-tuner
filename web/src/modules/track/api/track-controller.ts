@@ -107,7 +107,7 @@ export class TrackController extends Store<TrackSnapshot> {
       this.#send();
     } catch (error) {
       this.#patch({ status: "disconnected", deviceName: null });
-      this.#log.add(`Connexion : ${messageOf(error)}`, "error");
+      this.#log.add(`Connection: ${messageOf(error)}`, "error");
     }
   }
 
@@ -226,7 +226,7 @@ export class TrackController extends Store<TrackSnapshot> {
   }
 
   #send() {
-    this.#sendCommand().catch((error: unknown) => this.#log.add(`Commande : ${messageOf(error)}`, "error"));
+    this.#sendCommand().catch((error: unknown) => this.#log.add(`Command: ${messageOf(error)}`, "error"));
   }
 
   // Throttle notifications arrive many times per second: one state change per frame.

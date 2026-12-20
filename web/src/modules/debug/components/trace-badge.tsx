@@ -32,7 +32,7 @@ export function TraceBadge() {
       title="Debug mode: the Bluetooth trace goes to the debug server. Mark the moment something goes wrong (M key)."
       onClick={() => trace.mark()}
     >
-      ● Trace · marquer (M)
+      ● Trace · mark (M)
     </button>
   );
 }

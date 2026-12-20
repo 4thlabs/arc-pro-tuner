@@ -39,7 +39,7 @@ function RacePage() {
   const rows = standings(race.cars, race.config.cars);
   const leaderLaps = rows[0]?.laps ?? 0;
   const lapInfo =
-    race.config.mode === "laps" ? `Tour ${Math.min(leaderLaps + 1, race.config.laps)} / ${race.config.laps}` : null;
+    race.config.mode === "laps" ? `Lap ${Math.min(leaderLaps + 1, race.config.laps)} / ${race.config.laps}` : null;
 
   return (
     <main className="race">
