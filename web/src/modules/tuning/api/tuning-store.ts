@@ -45,10 +45,12 @@ export class TuningStore extends Store<TuningState> {
   /** A write failed: the next ones are not logged, the first error said it all. */
   #writeFailed = false;
   /**
-   * The profiles this tab saved (a profile) or removed (null) that the storage has not shown back yet. The profiles
-   * that come in may have been read before the write landed: until they agree with it, this tab's change wins.
+   * The profiles this tab saved (a profile) or removed (null) that the storage has not shown back yet. Profiles read
+   * before the write landed may come in: until the write is done, this tab's change wins over them. Once it is done,
+   * what comes in is read after it (liveQuery reads again after each write), so it wins, even if another tab changed
+   * the profile since.
    */
-  readonly #pending = new Map<string, Profile | null>();
+  readonly #pending = new Map<string, { profile: Profile | null; written: boolean }>();
 
   constructor({ profiles, cars }: TuningData, storage: TuningStorage, log: EventLog) {
     const presets = presetsOf(profiles);
@@ -145,9 +147,9 @@ export class TuningStore extends Store<TuningState> {
 
   #takeProfiles(read: UserPresets) {
     const presets = { ...read };
-    for (const [name, profile] of this.#pending) {
+    for (const [name, { profile, written }] of this.#pending) {
       const shown = Object.hasOwn(read, name) ? read[name] : undefined;
-      if (profile === null ? shown === undefined : sameProfile(shown, profile)) {
+      if (written || (profile === null ? shown === undefined : sameProfile(shown, profile))) {
         this.#pending.delete(name);
       } else if (profile === null) {
         delete presets[name];
@@ -159,12 +161,20 @@ export class TuningStore extends Store<TuningState> {
   }
 
   #writeProfile(name: string, profile: Profile | null, written: Promise<void>) {
-    this.#pending.set(name, profile);
-    // A write that failed will never show: the storage's profiles are right again.
-    this.#write(written.catch((error: unknown) => {
-      if (this.#pending.get(name) === profile) this.#pending.delete(name);
-      throw error;
-    }));
+    const pending = { profile, written: false };
+    this.#pending.set(name, pending);
+    this.#write(
+      written.then(
+        () => {
+          pending.written = true;
+        },
+        (error: unknown) => {
+          // A write that failed will never show: the storage's profiles are right again.
+          if (this.#pending.get(name) === pending) this.#pending.delete(name);
+          throw error;
+        },
+      ),
+    );
   }
 
   #updateCar(carId: number, update: (car: CarSettings) => CarSettings) {

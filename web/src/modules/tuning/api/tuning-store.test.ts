@@ -180,4 +180,29 @@ describe("TuningStore", () => {
     expect(tuning.state.presets).toEqual({});
     expect(tuning.state.cars[0]?.preset).toBe("custom");
   });
+
+  it("takes another tab's change of a profile it saved, once its own save is written", async () => {
+    const storage = openStorage();
+    let showProfiles = (_records: ProfileRecord[]) => {};
+    const watched: TuningStorage = {
+      profiles: () => storage.profiles(),
+      setting: (key) => storage.setting(key),
+      putProfile: (profile) => storage.putProfile(profile),
+      deleteProfile: (name) => storage.deleteProfile(name),
+      putSetting: (key, value) => storage.putSetting(key, value),
+      watchProfiles: (listener) => {
+        showProfiles = listener;
+        return () => {};
+      },
+    };
+    const tuning = new TuningStore({ profiles: [], cars: undefined }, watched, new EventLog());
+    tuning.savePreset(1, "Rain");
+    await settle();
+
+    // Another tab changed "Rain", then removed it, before this tab saw its own save.
+    showProfiles([{ name: "Rain", max: 10 }]);
+    expect(tuning.state.presets.Rain).toMatchObject({ max: 10 });
+    showProfiles([]);
+    expect(tuning.state.presets).toEqual({});
+  });
 });

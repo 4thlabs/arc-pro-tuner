@@ -12,8 +12,9 @@ if (!root) {
   throw new Error("index.html has no #root to render the page in");
 }
 
-const { router, ...services } = await createPage();
+// Before the storage is read: the page's `load` may fire while it is, and the registration waits for it.
 registerServiceWorker();
+const { router, ...services } = await createPage();
 
 createRoot(root).render(
   <StrictMode>

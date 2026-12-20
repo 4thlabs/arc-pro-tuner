@@ -277,16 +277,28 @@ describe("RaceController", () => {
     expect(race.state.config).toMatchObject({ mode: "time", minutes: 120 });
   });
 
-  it("takes the settings imported during a race once it is over", () => {
+  it("takes the settings imported during a race once its results are left", () => {
     race.start();
-    race.reloadConfig({ mode: "time", minutes: 15, cars: TWO_CARS });
+    race.reloadConfig({ mode: "time", minutes: 15, cars: [false, false, true, false, false, false] });
     expect(race.state.config.mode).toBe("laps");
 
     race.stop();
+    // The results show the cars that raced.
+    expect(race.state.config.cars).toEqual(TWO_CARS);
 
-    expect(race.state.config).toMatchObject({ mode: "time", minutes: 15 });
     race.reset();
+    expect(race.state.config).toMatchObject({ mode: "time", minutes: 15 });
     race.setConfig({ minutes: 16 });
     expect(kept.config).toMatchObject({ mode: "time", minutes: 16 });
+  });
+
+  it("starts the next race with the settings imported during the last one", () => {
+    race.start();
+    race.reloadConfig({ mode: "laps", laps: 7, cars: TWO_CARS });
+    race.stop();
+
+    race.start();
+
+    expect(race.state.config.laps).toBe(7);
   });
 });
