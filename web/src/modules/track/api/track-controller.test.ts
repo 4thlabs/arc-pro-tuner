@@ -196,6 +196,21 @@ describe("TrackController", () => {
     expect(track.state.laps[2]).toEqual([650]);
   });
 
+  it("does not tell the passes made with the power off, but those told late from before it", async () => {
+    const passes: unknown[] = [];
+    track.onPass((pass) => passes.push(pass));
+    powerbase.clock(900);
+    await track.setPower(true);
+    powerbase.clock(2300);
+    await track.setPower(false);
+    // Crossed at 2290, told after the power off: the race gets it.
+    powerbase.pass(3, 2290);
+    // Put back on the track by hand over the line, with the power off: the race does not get it.
+    powerbase.pass(4, 4000);
+
+    expect(passes).toEqual([{ carId: 3, time: 2290 }]);
+  });
+
   it("tells when a Command did not reach the powerbase", async () => {
     powerbase.sendCommand = () => Promise.reject(new Error("GATT"));
     await track.setPower(true);
@@ -206,7 +221,8 @@ describe("TrackController", () => {
     expect(track.state.commandFailed).toBe(false);
   });
 
-  it("tells each pass on the line, with its time", () => {
+  it("tells each pass on the line, with its time", async () => {
+    await track.setPower(true);
     const passes: unknown[] = [];
     track.onPass((pass) => passes.push(pass));
     powerbase.pass(4, 500);

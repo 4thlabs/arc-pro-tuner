@@ -223,16 +223,17 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#pendingThrottle = state;
   }
 
-  // With the power off, the powerbase clock runs on, as the page stays in the racing state: a car pushed or coasting over
-  // the line makes no lap, and no lap spans a change of the power. A pass is told up to 2 s late (each car's Slot comes
-  // every 1.8 s): it is placed by its own time on the powerbase clock, not by when it is told. The race still gets every
-  // pass: it tells those of its yellow flags from the others.
+  // With the power off, the powerbase clock runs on, as the page stays in the racing state: a car put back on the track
+  // by hand over the line makes no lap, and no lap spans a change of the power. The race does not get such a pass
+  // either, as during its yellow flags. A pass is told up to 2 s late (each car's Slot comes every 1.8 s): it is placed by
+  // its own time on the powerbase clock, not by when it is told.
   #onPass(carId: number, finish: [number, number]) {
     const timer = this.#timers[carId - 1];
     const pass = timer?.pass(finish, (from, to) => this.#poweredAll(from, to));
     if (!timer || !pass) return;
     this.#patch({ laps: this.state.laps.map((laps, i) => (i === carId - 1 ? timer.laps : laps)) });
     if (pass.lap) this.#log.add(`Voiture ${carId} : ${formatLap(pass.lap)} (voie ${pass.lane})`);
+    if (!this.#poweredAll(pass.time, pass.time)) return;
     for (const listener of this.#passListeners) listener({ carId, time: pass.time });
   }
 
