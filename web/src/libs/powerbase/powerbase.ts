@@ -1,11 +1,10 @@
 import {
-  type CommandState,
   CAR_COUNT,
   decodeSlot,
   decodeThrottle,
   decodeTrack,
   encodeProfile,
-  isPoweredState,
+  isPoweredCommand,
   OPTIONAL_SERVICES,
   type SlotPass,
   type ThrottleState,
@@ -209,8 +208,7 @@ export class Powerbase {
     try {
       const value = await this.#command?.readValue();
       if (value) this.#raw("rx", "Command(read)", value);
-      const state = value?.getUint8(0);
-      return state !== undefined && isPoweredState(state as CommandState);
+      return value !== undefined && isPoweredCommand(value);
     } catch {
       return false;
     }

@@ -164,11 +164,11 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#log.add("Chronos remis à zéro");
   }
 
-  // The no-power state alone does not stop a car whose trigger is held: without power, every car also gets a power of
-  // 0 and no pace car.
+  // The power off stays in the racing state, every car with a power of 0 and no pace car. The no-power state would not
+  // stop a car: there, the powerbase no longer sends the cars any order, and a car keeps the speed it last had.
   #commandPacket = () =>
     encodeCommand(
-      this.state.powered ? CommandState.RACING : CommandState.NO_POWER,
+      CommandState.RACING,
       this.#cars.map((car, i) =>
         !this.state.powered || (this.#enabled && !this.#enabled[i])
           ? { ...car, power: 0, pace: false }

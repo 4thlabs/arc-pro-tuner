@@ -13,6 +13,7 @@ export {
   decodeTrack,
   encodeCommand,
   encodeProfile,
+  isPoweredCommand,
   isPoweredState,
   percentToMultiplier,
   PROFILE_LENGTH,

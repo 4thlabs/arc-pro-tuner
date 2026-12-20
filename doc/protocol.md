@@ -60,20 +60,39 @@ La couleur de la manette n'est pas transmise. Sur le circuit de test, l'ordre es
 | 13…18 | Force du frein, 0…255 par voiture |
 | 19 | Masque KERS, bit `n` pour la voiture `n+1` |
 
-États (octet 0) :
+États (octet 0), avec les noms de la lib de référence :
 
-| Valeur | Signification |
-| --- | --- |
-| 0 | Pas de courant, chrono arrêté |
-| 1 | Pas de courant, chrono qui tourne |
-| 2 | Courant, départ de course |
-| 3 | Courant, course en cours |
-| 4 | Courant, chrono en pause |
-| 5 | Pas de courant, reboot du PIC18 |
+| Valeur | Nom de référence | Ce que fait la powerbase |
+| --- | --- | --- |
+| 0 | « Pas de courant », chrono arrêté | **Ne coupe pas le courant** : n'envoie plus d'ordre aux voitures (voir ci-dessous). Chrono à 0. |
+| 1 | « Pas de courant », chrono qui tourne | Pas testé |
+| 2 | Courant, départ de course | Pas testé |
+| 3 | Courant, course en cours | Transmet les manettes aux voitures, avec la puissance et le frein de chaque voiture |
+| 4 | Courant, chrono en pause | Pas testé |
+| 5 | Pas de courant, reboot du PIC18 | Pas testé |
+
+### L'état 0 ne coupe pas le courant
+
+Mesuré sur une ARC Pro (trace Bluetooth en mode debug, décembre 2026) :
+
+- **En état 0, la powerbase arrête seulement de transmettre les ordres aux voitures.** Les rails restent alimentés, et
+  chaque voiture garde **le dernier ordre reçu**. Une voiture qui roulait continue à la même vitesse, même gâchette
+  relâchée. La gâchette et le frein de la manette n'ont plus aucun effet.
+- La powerbase continue d'envoyer les notifications Throttle avec la position des manettes, mais leur timestamp est à 0.
+- Repasser en état 3 relance la transmission : la voiture prend l'ordre de sa manette (si la gâchette est relâchée, elle
+  s'arrête), et le chrono repart de 0.
+- Une voiture **arrêtée** reste arrêtée en état 0. C'est pour ça que l'état 0 a l'air de couper le courant tant qu'on le
+  teste voitures à l'arrêt.
+- Envoyer deux fois de suite le même état 0 ne change rien : ce n'est pas un interrupteur à bascule.
+
+Pour arrêter les voitures, la page reste en **état 3** et met la **puissance de chaque voiture à 0** (sans ghost) : la
+puissance est un plafond, et à 0 la voiture s'arrête même gâchette à fond (mesuré aussi). C'est le « courant OFF » de la
+page, du drapeau jaune, des feux de départ et de l'arrivée. À la connexion, la page lit la Command : un état 3 sans aucune
+puissance (ni ghost) est un courant OFF.
 
 Notes :
 
-- La puissance est un **plafond appliqué après la courbe** de la manette. En pratique, il vaut mieux laisser la puissance à 100 % (63) et baisser le max du profil : on garde les 64 crans de la gâchette sur toute la course.
+- La puissance est un **plafond appliqué après la courbe** de la manette. En pratique, il vaut mieux laisser la puissance à 100 % (63) et baisser le max du profil : on garde les 64 crans de la gâchette sur toute la course. À 0, la voiture ne roule pas.
 - Le mode ghost fait rouler la voiture sans manette, à la puissance indiquée.
 - **À vérifier** : le sens d'un frein à 0 (pas de frein, ou frein par défaut ?), l'effet réel du rumble, le rôle du bit 6.
 - **À vérifier** : si la powerbase coupe le courant quand elle ne reçoit plus de Command régulièrement.

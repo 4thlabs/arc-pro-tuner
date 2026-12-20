@@ -57,13 +57,15 @@ describe("TrackController", () => {
     expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([3, 63, 0x80 | 19]);
   });
 
-  it("gives every car a power of 0 and no pace car when the power is off", async () => {
+  // In the no-power state, the powerbase no longer sends the cars any order, and a running car keeps its speed: the power
+  // off stays in the racing state, where a power of 0 stops the cars.
+  it("stops every car when the power is off: the racing state, a power of 0 and no pace car", async () => {
     track.setCars(Array.from({ length: 6 }, () => ({ power: 100, brake: 0, paceSpeed: 30 })));
     await track.setPower(true);
     track.setPace(2, true);
     await track.setPower(false);
 
-    expect(powerbase.commands.at(-1)?.slice(0, 7)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(powerbase.commands.at(-1)?.slice(0, 7)).toEqual([3, 0, 0, 0, 0, 0, 0]);
   });
 
   it("sends the Command only when the power, the brake or the pace speed changed", () => {
@@ -116,11 +118,11 @@ describe("TrackController", () => {
     track.lockPower("Drapeau jaune");
     await track.setPower(true);
     expect(track.state.powered).toBe(false);
-    expect(powerbase.commands.at(-1)?.[0]).toBe(0);
+    expect(powerbase.commands.at(-1)?.slice(0, 2)).toEqual([3, 0]);
 
     track.lockPower(null);
     await track.setPower(true);
-    expect(powerbase.commands.at(-1)?.[0]).toBe(3);
+    expect(powerbase.commands.at(-1)?.slice(0, 2)).toEqual([3, 63]);
   });
 
   it("sends its Command on a reconnection, the power off if it is locked", async () => {
@@ -137,7 +139,7 @@ describe("TrackController", () => {
     await track.connect();
 
     expect(track.state.powered).toBe(false);
-    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([0, 0, 0]);
+    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([3, 0, 0]);
   });
 
   it("tells each pass on the line, with its time", () => {
