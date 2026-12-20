@@ -54,6 +54,7 @@ dependencies = [
  "arc-api",
  "axum",
  "quoll",
+ "reqwest",
  "serde_json",
  "tempfile",
  "tokio",

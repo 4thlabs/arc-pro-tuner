@@ -21,6 +21,10 @@ export type PowerbaseEvents = {
   /** Something is missing or unreadable, the connection still works. */
   warning: string;
   disconnect: undefined;
+  /** Debugging: every packet written (`tx`) or received (`rx`), raw. */
+  raw: { dir: "tx" | "rx"; name: string; bytes: Uint8Array };
+  /** Debugging: the characteristics the connection found, one line each. */
+  gatt: string;
 };
 
 type Listener<T> = (detail: T) => void;
@@ -93,7 +97,9 @@ export class Powerbase {
     return this.#enqueue(() => {
       this.#commandPending = false;
       if (!this.#command) throw new Error("Pas connecté");
-      return this.#command.writeValueWithResponse(getPacket());
+      const packet = getPacket();
+      this.#raw("tx", "Command", packet);
+      return this.#command.writeValueWithResponse(packet);
     });
   }
 
@@ -102,6 +108,7 @@ export class Powerbase {
     if (!characteristic) return Promise.reject(new Error(`Profil ${carId} indisponible`));
     return this.#enqueue(async () => {
       for (const packet of encodeProfile(values)) {
+        this.#raw("tx", `Profile${carId}`, packet);
         await characteristic.writeValueWithResponse(packet);
       }
     });
@@ -110,6 +117,16 @@ export class Powerbase {
   async #initialize(server: BluetoothRemoteGATTServer) {
     const services = await server.getPrimaryServices();
     const characteristics = await this.#collectCharacteristics(services);
+    if (this.#listening("gatt")) {
+      for (const [uuid, characteristic] of characteristics) {
+        const { read, write, writeWithoutResponse, notify, indicate } = characteristic.properties;
+        const props = Object.entries({ read, write, writeWithoutResponse, notify, indicate })
+          .filter(([, on]) => on)
+          .map(([key]) => key)
+          .join(",");
+        this.#emit("gatt", `${characteristic.service.uuid} ${uuid} ${props}`);
+      }
+    }
 
     this.#profiles.clear();
     this.#command = characteristics.get(UUID.command) ?? null;
@@ -133,6 +150,15 @@ export class Powerbase {
     await this.#subscribe(characteristics.get(UUID.track), "Track (3B0C)", (view) =>
       this.#emit("track", decodeTrack(view)),
     );
+    // Debugging: every other characteristic that can notify, so that the trace sees it.
+    if (this.#listening("raw")) {
+      const known = new Set([UUID.throttle, UUID.slot, UUID.track]);
+      for (const [uuid, characteristic] of characteristics) {
+        const { notify, indicate } = characteristic.properties;
+        if (known.has(uuid) || !(notify || indicate)) continue;
+        await this.#subscribe(characteristic, uuid.slice(4, 8), () => {});
+      }
+    }
   }
 
   /** Starts the notifications of a characteristic; a missing one is a warning, not a failure. */
@@ -146,7 +172,10 @@ export class Powerbase {
       return;
     }
     characteristic.addEventListener("characteristicvaluechanged", () => {
-      if (characteristic.value) onValue(characteristic.value);
+      const value = characteristic.value;
+      if (!value) return;
+      this.#raw("rx", name.split(" ")[0] ?? name, value);
+      onValue(value);
     });
     try {
       await characteristic.startNotifications();
@@ -178,11 +207,24 @@ export class Powerbase {
 
   async #readPowered(): Promise<boolean> {
     try {
-      const state = (await this.#command?.readValue())?.getUint8(0);
+      const value = await this.#command?.readValue();
+      if (value) this.#raw("rx", "Command(read)", value);
+      const state = value?.getUint8(0);
       return state !== undefined && isPoweredState(state as CommandState);
     } catch {
       return false;
     }
+  }
+
+  #listening(type: keyof PowerbaseEvents): boolean {
+    return (this.#listeners.get(type)?.size ?? 0) > 0;
+  }
+
+  /** A packet for the trace, copied only when someone listens. */
+  #raw(dir: "tx" | "rx", name: string, data: DataView | Uint8Array) {
+    if (!this.#listening("raw")) return;
+    const bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+    this.#emit("raw", { dir, name, bytes });
   }
 
   #emit<K extends keyof PowerbaseEvents>(type: K, detail: PowerbaseEvents[K]) {

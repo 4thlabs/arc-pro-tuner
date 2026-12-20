@@ -2,6 +2,8 @@ import { QueryClient } from "@tanstack/react-query";
 import type { RouterHistory } from "@tanstack/react-router";
 import { Powerbase } from "#libs/powerbase";
 import { EventLog } from "#modules/common/api/event-log.ts";
+import { TraceRecorder } from "#modules/debug/api/trace-recorder.ts";
+import { debugFlag } from "#modules/debug/helpers/debug-flag.ts";
 import { RaceController } from "#modules/race/api/race-controller.ts";
 import { TrackController } from "#modules/track/api/track-controller.ts";
 import { TuningStore } from "#modules/tuning/api/tuning-store.ts";
@@ -26,11 +28,14 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   const track = new TrackController(powerbase, log);
   const tuning = new TuningStore(storage);
   const race = new RaceController(track, log, storage);
+  // Debug mode (`?debug`): the Bluetooth trace goes to the server, which keeps it if started with ARC_TRACE_FILE.
+  const trace = new TraceRecorder(powerbase, log, race);
+  if (debugFlag(storage, globalThis.location?.search ?? "")) trace.start();
 
   // The Command carries the power, the brake and the pace speed of the settings: sent again when they change.
   track.setCars(tuning.drives());
   tuning.subscribe(() => track.setCars(tuning.drives()));
 
   const router = createPageRouter({ queryClient }, history);
-  return { queryClient, log, track, tuning, race, router };
+  return { queryClient, log, track, tuning, race, trace, router };
 }

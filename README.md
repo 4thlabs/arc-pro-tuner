@@ -31,7 +31,7 @@ crates/api              le contrat de l'API (Quoll), d'où sort openapi.json
 crates/server           le serveur : l'API et la page construite
 web/                    la page : React, TanStack Router et Query, Vite
   src/libs/powerbase/   le protocole BLE, les courbes, le chrono et la connexion Web Bluetooth (TS pur, testé)
-  src/modules/          common, track (connexion, courant, pace car, tours), tuning (réglages et profils), race (course)
+  src/modules/          common, track (connexion, courant, pace car, tours), tuning (réglages et profils), race (course), debug (trace)
   src/routes/           une page par fichier ; _app/route.tsx est le cadre
 doc/protocol.md         le protocole BLE de la powerbase
 Dockerfile              image : le serveur Rust qui sert la page
@@ -53,6 +53,22 @@ cargo quoll dev
 ```
 
 `cargo quoll dev` écrit openapi.json et le client TypeScript, lance le serveur sur le port 3021 et Vite, qui sert la page et redirige `/api` vers le serveur. Les tests de la page : `npm test --prefix web` ; ceux du serveur : `cargo test`.
+
+### Mode debug : la trace Bluetooth
+
+Pour comprendre ce que la powerbase reçoit et envoie, la page peut tracer tout le trafic Bluetooth : chaque Command et
+profil écrits, chaque notification reçue (Throttle, Slot, Track et les autres), ce que la connexion a trouvé, le
+journal et les phases de la course.
+
+1. Lancer le serveur avec `ARC_TRACE_FILE=data/trace.log` : il ajoute la trace à ce fichier. Sans cette variable, il
+   ne garde aucune trace.
+2. Ouvrir la page avec `?debug` (par exemple `http://localhost:3021/?debug`). Le mode reste actif d'une visite à
+   l'autre ; `?debug=0` l'arrête.
+3. Un badge « Trace » apparaît dans l'en-tête. Quand quelque chose cloche sur la piste, appuyer sur **M** (ou sur le
+   badge) : un marqueur est posé dans la trace à ce moment-là.
+
+Chaque ligne commence par le temps en secondes depuis le chargement de la page, puis `tx` (envoyé) ou `rx` (reçu), la
+caractéristique et les octets en hexadécimal.
 
 ## Docker
 

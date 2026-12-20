@@ -1,10 +1,13 @@
 //! The server of ARC Pro Tuner: its api, and the page it serves.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use arc_api::{Api, ApiServices, HealthServer, HealthStatus};
+use axum::http::StatusCode;
 use quoll::{Response, Result, server};
+use tokio::io::AsyncWriteExt;
 
 mod profiles;
 
@@ -14,6 +17,8 @@ pub use profiles::ProfileStore;
 #[derive(Debug, Clone)]
 pub struct App {
     profiles: Arc<ProfileStore>,
+    /// Where the page's Bluetooth trace goes, when debugging.
+    trace: Option<Arc<PathBuf>>,
 }
 
 impl App {
@@ -21,7 +26,15 @@ impl App {
     pub fn new(profiles: ProfileStore) -> Self {
         Self {
             profiles: Arc::new(profiles),
+            trace: None,
         }
+    }
+
+    /// Debugging: the page in debug mode sends its Bluetooth trace, which is appended to `path`.
+    #[must_use]
+    pub fn with_trace(mut self, path: impl Into<PathBuf>) -> Self {
+        self.trace = Some(Arc::new(path.into()));
+        self
     }
 }
 
@@ -33,12 +46,39 @@ impl HealthServer for App {
     }
 }
 
-/// The api's routes.
+/// The api's routes, and `POST /api/debug/trace` when the app keeps a trace.
 pub fn router(app: App) -> axum::Router {
-    Api::router(ApiServices {
+    let trace = app.trace.clone();
+    let router = Api::router(ApiServices {
         health: app.clone(),
         profiles: app,
-    })
+    });
+    match trace {
+        Some(path) => router.route(
+            "/api/debug/trace",
+            axum::routing::post(move |body: String| append_trace(path.clone(), body)),
+        ),
+        None => router,
+    }
+}
+
+/// Appends the lines the page sent to the trace file.
+async fn append_trace(path: Arc<PathBuf>, body: String) -> StatusCode {
+    let written = async {
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path.as_path())
+            .await?;
+        file.write_all(body.as_bytes()).await
+    };
+    match written.await {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(error) => {
+            tracing::warn!("trace not written to {}: {error}", path.display());
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
 }
 
 /// The server, with its layers: a request gets its id, then its span, then its deadline and its body's limit.
