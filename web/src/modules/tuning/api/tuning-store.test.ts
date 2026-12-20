@@ -117,4 +117,22 @@ describe("TuningStore", () => {
     expect(log.state.filter((entry) => entry.level === "error")).toHaveLength(1);
     expect(tuning.state.cars[0]?.power).toBe(100);
   });
+
+  it("says whether a profile was saved or removed, and logs each one it could not write", async () => {
+    const storage = openStorage();
+    const log = new EventLog();
+    const tuning = await loadTuning(storage, log);
+    expect(await tuning.savePreset(1, "Rain")).toBe(true);
+    storage.close();
+
+    expect(await tuning.setDrive(1, "power", 80)).toBe(false);
+    expect(await tuning.savePreset(1, "Wet")).toBe(false);
+    expect(await tuning.deletePreset("Rain")).toBe(false);
+
+    expect(log.state.map((entry) => entry.message.split(":")[0])).toEqual([
+      "Profile “Rain” not removed",
+      "Profile “Wet” not saved",
+      "Settings not saved in this browser",
+    ]);
+  });
 });

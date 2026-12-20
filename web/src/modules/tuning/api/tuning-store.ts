@@ -83,12 +83,12 @@ export class TuningStore extends Store<TuningState> {
   }
 
   /** Power, brake or pace speed. */
-  setDrive(carId: number, key: DriveKey, value: number): Promise<void> {
+  setDrive(carId: number, key: DriveKey, value: number): Promise<boolean> {
     return this.#updateCar(carId, (car) => ({ ...car, [key]: value }));
   }
 
   /** A curve setting: the curve is built again, and is custom from now on. */
-  setCurve(carId: number, key: keyof CurveSettings, value: number): Promise<void> {
+  setCurve(carId: number, key: keyof CurveSettings, value: number): Promise<boolean> {
     return this.#updateCar(carId, (car) => {
       const next = { ...car, [key]: value, preset: CUSTOM_PRESET };
       return { ...next, values: buildProfile(next) };
@@ -96,12 +96,12 @@ export class TuningStore extends Store<TuningState> {
   }
 
   /** A curve drawn by hand. */
-  setValues(carId: number, values: readonly number[]): Promise<void> {
+  setValues(carId: number, values: readonly number[]): Promise<boolean> {
     return this.#updateCar(carId, (car) => ({ ...car, values: [...values], preset: CUSTOM_PRESET }));
   }
 
   /** A built-in preset, `user:<name>`, or `custom` (which changes nothing but the label). */
-  applyPreset(carId: number, preset: string): Promise<void> {
+  applyPreset(carId: number, preset: string): Promise<boolean> {
     return this.#change(async (writer) => {
       const name = userPresetName(preset);
       const saved = name !== null ? presetsOf(await writer.profiles())[name] : undefined;
@@ -113,37 +113,46 @@ export class TuningStore extends Store<TuningState> {
     });
   }
 
-  /** Car `carId`'s curve, saved under `name`: the car uses it from now on. */
-  savePreset(carId: number, name: string): Promise<void> {
+  /** Car `carId`'s curve, saved under `name`: the car uses it from now on. Resolves to whether it was written. */
+  savePreset(carId: number, name: string): Promise<boolean> {
     return this.#change(async (writer) => {
       const car = (await readCars(writer))[carId - 1];
       if (!car) return;
       await writer.putProfile({ ...sanitizeProfile(car), name });
       await writeCars(writer, (c, id) => (id === carId ? { ...c, preset: USER_PRESET_PREFIX + name } : c));
-    });
+    }, `Profile “${name}” not saved`);
   }
 
-  /** A profile removed: the cars that used it keep their curve, as `custom`. */
-  deletePreset(name: string): Promise<void> {
+  /** A profile removed: the cars that used it keep their curve, as `custom`. Resolves to whether it was written. */
+  deletePreset(name: string): Promise<boolean> {
     return this.#change(async (writer) => {
       await writer.deleteProfile(name);
       const removed = USER_PRESET_PREFIX + name;
       await writeCars(writer, (car) => (car.preset === removed ? { ...car, preset: CUSTOM_PRESET } : car));
-    });
+    }, `Profile “${name}” not removed`);
   }
 
-  #updateCar(carId: number, update: (car: CarSettings) => CarSettings): Promise<void> {
+  #updateCar(carId: number, update: (car: CarSettings) => CarSettings): Promise<boolean> {
     return this.#change((writer) => writeCars(writer, (car, id) => (id === carId ? update(car) : car)));
   }
 
-  /** IndexedDB runs the changes in the order they were made: a slider moved fast ends on its last value. */
-  async #change(change: (writer: StorageWriter) => Promise<void>): Promise<void> {
+  /**
+   * Writes a change; resolves to whether it was written. IndexedDB runs the changes in the order they were made: a
+   * slider moved fast ends on its last value. A failure is logged: each time with `failure` (a profile, which the
+   * user asked for once), else the first time only (a slider sends many).
+   */
+  async #change(change: (writer: StorageWriter) => Promise<void>, failure?: string): Promise<boolean> {
     try {
       await this.#storage.update(change);
+      return true;
     } catch (error) {
-      if (this.#writeFailed) return;
-      this.#writeFailed = true;
-      this.#log.add(`Settings not saved in this browser: ${messageOf(error)}`, "error");
+      if (failure) {
+        this.#log.add(`${failure}: ${messageOf(error)}`, "error");
+      } else if (!this.#writeFailed) {
+        this.#writeFailed = true;
+        this.#log.add(`Settings not saved in this browser: ${messageOf(error)}`, "error");
+      }
+      return false;
     }
   }
 }

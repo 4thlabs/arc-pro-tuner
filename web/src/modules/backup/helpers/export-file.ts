@@ -27,7 +27,7 @@ export type ExportData = {
    * The records of the personal storage; null when the file holds none (version 1, or an export made while the
    * storage could not be read): an import then leaves the records kept as they are, even when replacing.
    */
-  records: UserRecords | null;
+  records: Partial<UserRecords> | null;
   /** The race's settings, unchecked (the race checks them); undefined when the file has none. */
   race: unknown;
 };
@@ -76,7 +76,8 @@ export function parseExport(text: string): ExportData {
   };
 }
 
-function userRecords(data: object): UserRecords {
-  const { collection, trackPieces, layouts } = sanitizeSnapshot(data);
-  return { collection, trackPieces, layouts };
+/** The tables the file has, and only those: a replacing import empties only what the file brings. */
+function userRecords(data: object): Partial<UserRecords> {
+  const records = sanitizeSnapshot(data);
+  return Object.fromEntries(RECORD_KEYS.filter((key) => Object.hasOwn(data, key)).map((key) => [key, records[key]]));
 }

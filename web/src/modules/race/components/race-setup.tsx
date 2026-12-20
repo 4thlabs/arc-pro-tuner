@@ -20,6 +20,7 @@ const CAR_IDS = Array.from({ length: CAR_COUNT }, (_, i) => i + 1);
 export function RaceSetup({ present, connected }: RaceSetupProps) {
   const race = useRace();
   const config = useRaceState((state) => state.setup);
+  const saving = useRaceState((state) => state.saving);
   const anyPresent = present.some(Boolean);
 
   // Nobody picked yet: the cars whose controller is plugged in.
@@ -98,7 +99,7 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
         <button
           type="button"
           className="primary start"
-          disabled={!connected || !config.cars.some(Boolean)}
+          disabled={!connected || saving || !config.cars.some(Boolean)}
           title={connected ? undefined : "Connect the powerbase first"}
           onClick={() => {
             unlockAudio();

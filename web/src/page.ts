@@ -58,6 +58,12 @@ export function createPage({
 /** The race's settings, in the personal storage. */
 const raceSettings = (storage: PersonalStorage): RaceSettings => ({
   watch: (listener, onError) => storage.watch(() => storage.setting(RACE_SETTING), listener, onError),
-  update: (change) =>
-    storage.update(async (writer) => writer.putSetting(RACE_SETTING, change(await writer.setting(RACE_SETTING)))),
+  update: async (change) => {
+    let kept: unknown;
+    await storage.update(async (writer) => {
+      kept = change(await writer.setting(RACE_SETTING));
+      await writer.putSetting(RACE_SETTING, kept);
+    });
+    return kept;
+  },
 });

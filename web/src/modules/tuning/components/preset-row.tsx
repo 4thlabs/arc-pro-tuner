@@ -23,18 +23,17 @@ export function PresetRow({ carId }: { carId: number }) {
   const trimmed = name.trim();
   const replaces = trimmed !== "" && tuning.wouldReplace(trimmed, carId);
 
-  const submit = (event: FormEvent) => {
+  // Said once written: the store logs a profile it could not write.
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!trimmed) return;
-    tuning.savePreset(carId, trimmed);
-    log.add(`Profile “${trimmed}” saved`, "ok");
     setMode("idle");
+    if (await tuning.savePreset(carId, trimmed)) log.add(`Profile “${trimmed}” saved`, "ok");
   };
 
-  const remove = (name: string) => {
-    tuning.deletePreset(name);
-    log.add(`Profile “${name}” removed`);
+  const remove = async (name: string) => {
     setMode("idle");
+    if (await tuning.deletePreset(name)) log.add(`Profile “${name}” removed`);
   };
 
   if (mode === "saving") {

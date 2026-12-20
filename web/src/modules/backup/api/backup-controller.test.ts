@@ -130,4 +130,14 @@ describe("BackupController", () => {
     expect(await storage.setting(RACE_SETTING)).toEqual({ mode: "time" });
     expect((await storage.snapshot()).trackPieces).toEqual([{ ref: "C8205", count: 8 }]);
   });
+
+  it("empties, when replacing, only the record tables the file has", async () => {
+    const { storage, backup } = await createBackup();
+    await storage.restore({ trackPieces: [{ ref: "C8205", count: 8 }], layouts: [] }, "merge");
+    const onlyLayouts = { format: "arc-tuner", version: 2, presets: {}, layouts: [] };
+
+    await backup.importData(parseExport(JSON.stringify(onlyLayouts)), "replace");
+
+    expect((await storage.snapshot()).trackPieces).toEqual([{ ref: "C8205", count: 8 }]);
+  });
 });

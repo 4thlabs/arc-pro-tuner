@@ -37,6 +37,8 @@ export type RaceState = {
   setup: RaceConfig;
   /** The race's settings: the setup's, taken at the start and kept until back to the setup. */
   config: RaceConfig;
+  /** A change of the setup is being written: the race cannot start before the setup shows it. */
+  saving: boolean;
   lights: Lights | null;
   /** How many times the lights went green, the start and each restart: a new value is a green, not a cancel. */
   greens: number;
@@ -78,7 +80,8 @@ export const RACE_SETTING = "race";
 /** Where the race's settings are kept: watched (unchecked), and changed from what is kept. */
 export type RaceSettings = {
   watch(listener: (config: unknown) => void, onError: (error: unknown) => void): () => void;
-  update(change: (kept: unknown) => unknown): Promise<void>;
+  /** Writes `change` of what is kept; resolves to what is then kept. */
+  update(change: (kept: unknown) => unknown): Promise<unknown>;
 };
 
 const LIGHT_MS = 1000;
@@ -108,6 +111,8 @@ export class RaceController extends Store<RaceState> {
   readonly #timers: RaceTimers;
   /** A change of the settings failed: the next ones are not logged. */
   #saveFailed = false;
+  /** The changes of the setup being written. */
+  #saving = 0;
   /** Settles once the setup holds what the storage keeps, or the storage could not be read. */
   readonly ready: Promise<void>;
   #timer: unknown = null;
@@ -131,7 +136,16 @@ export class RaceController extends Store<RaceState> {
 
   constructor(track: RaceTrack, log: EventLog, settings: RaceSettings, timers: RaceTimers = browserTimers) {
     const config = sanitizeConfig({});
-    super({ phase: "setup", setup: config, config, lights: null, greens: 0, cars: newCars(), finishOrder: [] });
+    super({
+      phase: "setup",
+      setup: config,
+      config,
+      saving: false,
+      lights: null,
+      greens: 0,
+      cars: newCars(),
+      finishOrder: [],
+    });
     this.#track = track;
     this.#log = log;
     this.#settings = settings;
@@ -140,9 +154,7 @@ export class RaceController extends Store<RaceState> {
     this.ready = new Promise((resolve) => (loaded = resolve));
     this.#stopWatching = settings.watch(
       (kept) => {
-        const setup = sanitizeConfig(asConfig(kept));
-        // A race keeps the settings it started with.
-        this.#patch(this.state.phase === "setup" ? { setup, config: setup } : { setup });
+        this.#showSetup(kept);
         loaded();
       },
       (error) => {
@@ -190,10 +202,10 @@ export class RaceController extends Store<RaceState> {
     return this.#change((kept) => (kept.cars.some(Boolean) ? kept : { ...kept, cars: [...present] }));
   }
 
-  /** The lights, then green. The cars that do not race get no power. */
+  /** The lights, then green. The cars that do not race get no power. Not while a change of the setup is written. */
   start() {
-    const { phase, setup: config } = this.state;
-    if ((phase !== "setup" && phase !== "finished") || !config.cars.some(Boolean)) return;
+    const { phase, setup: config, saving } = this.state;
+    if ((phase !== "setup" && phase !== "finished") || saving || !config.cars.some(Boolean)) return;
     this.#clearTimer();
     this.#elapsed = 0;
     this.#since = null;
@@ -253,13 +265,29 @@ export class RaceController extends Store<RaceState> {
     this.#elapsed = 0;
   }
 
+  /** What the storage keeps: the setup, and the race's settings in the setup (a race keeps those it started with). */
+  #showSetup(kept: unknown) {
+    const setup = sanitizeConfig(asConfig(kept));
+    this.#patch(this.state.phase === "setup" ? { setup, config: setup } : { setup });
+  }
+
+  /**
+   * Writes a change of the setup, from what is kept, and shows what is then kept: the race may start right after,
+   * before the storage tells its watchers.
+   */
   async #change(change: (kept: RaceConfig) => Partial<RaceConfig>) {
+    this.#saving += 1;
+    this.#patch({ saving: true });
     try {
-      await this.#settings.update((kept) => sanitizeConfig({ ...change(sanitizeConfig(asConfig(kept))) }));
+      this.#showSetup(await this.#settings.update((kept) => sanitizeConfig(change(sanitizeConfig(asConfig(kept))))));
     } catch (error) {
-      if (this.#saveFailed) return;
-      this.#saveFailed = true;
-      this.#log.add(`Race settings not saved: ${messageOf(error)}`, "error");
+      if (!this.#saveFailed) {
+        this.#saveFailed = true;
+        this.#log.add(`Race settings not saved: ${messageOf(error)}`, "error");
+      }
+    } finally {
+      this.#saving -= 1;
+      this.#patch({ saving: this.#saving > 0 });
     }
   }
 

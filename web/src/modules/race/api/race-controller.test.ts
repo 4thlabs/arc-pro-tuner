@@ -110,7 +110,7 @@ function keptSettings(): KeptSettings {
     update: (change) => {
       settings.config = change(settings.config);
       for (const listener of listeners) listener(settings.config);
-      return Promise.resolve();
+      return Promise.resolve(settings.config);
     },
   };
   return settings;
@@ -119,12 +119,12 @@ function keptSettings(): KeptSettings {
 /** The start: a light each second, the 5th at 5 s, then the shortest hold. */
 const toGreen = () => timers.advance(5000 + 500);
 
-beforeEach(() => {
+beforeEach(async () => {
   track = new FakeTrack();
   timers = new FakeTimers();
   kept = keptSettings();
   race = new RaceController(track, new EventLog(), kept, timers);
-  race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
+  await race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
 });
 
 describe("RaceController", () => {
@@ -216,8 +216,8 @@ describe("RaceController", () => {
     expect(race.state.greens).toBe(1);
   });
 
-  it("goes on counting the laps when the powerbase clock starts again from zero", () => {
-    race.setConfig({ laps: 5 });
+  it("goes on counting the laps when the powerbase clock starts again from zero", async () => {
+    await race.setConfig({ laps: 5 });
     race.start();
     toGreen();
     track.pass(1, 50_000);
@@ -267,8 +267,8 @@ describe("RaceController", () => {
     expect(race.state.phase).toBe("yellow");
   });
 
-  it("ends a race against the clock on the pass after the time", () => {
-    race.setConfig({ mode: "time", minutes: 1 });
+  it("ends a race against the clock on the pass after the time", async () => {
+    await race.setConfig({ mode: "time", minutes: 1 });
     race.start();
     toGreen();
     track.pass(1, 100);
@@ -301,6 +301,31 @@ describe("RaceController", () => {
     expect(race.state.config.cars).toEqual(TWO_CARS);
     race.reset();
     expect(race.state.config).toMatchObject({ mode: "time", minutes: 15 });
+  });
+
+  it("starts with a change of the setup once it is written, not before", async () => {
+    let write = () => {};
+    const slow: RaceSettings = {
+      watch: (listener) => {
+        listener({ mode: "laps", laps: 10, cars: TWO_CARS });
+        return () => {};
+      },
+      // Written when the test says; the watchers are not told yet when it resolves.
+      update: (change) =>
+        new Promise((resolve) => (write = () => resolve(change({ mode: "laps", laps: 10, cars: TWO_CARS })))),
+    };
+    const later = new RaceController(track, new EventLog(), slow, timers);
+
+    const changed = later.setConfig({ laps: 2 });
+    later.start();
+    expect(later.state.phase).toBe("setup");
+
+    write();
+    await changed;
+    later.start();
+
+    expect(later.state.config.laps).toBe(2);
+    expect(later.state.phase).toBe("countdown");
   });
 
   it("picks the cars that are present only if none is picked", () => {

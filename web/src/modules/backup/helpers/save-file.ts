@@ -1,3 +1,6 @@
+/** How long a downloaded file's URL is kept: the browser has read it by then. */
+const REVOKE_AFTER_MS = 60_000;
+
 /** What the user did with a file the page offered. */
 export type SaveResult = "saved" | "cancelled";
 
@@ -36,6 +39,7 @@ export async function saveFile(
   const url = URL.createObjectURL(file);
   const link = Object.assign(document.createElement("a"), { href: url, download: file.name });
   link.click();
-  URL.revokeObjectURL(url);
+  // Not at once: Safari reads the file after the click, and would find it gone.
+  setTimeout(() => URL.revokeObjectURL(url), REVOKE_AFTER_MS);
   return "saved";
 }

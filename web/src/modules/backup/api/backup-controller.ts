@@ -1,4 +1,5 @@
 import {
+  emptySnapshot,
   type PersonalStorage,
   type RestoreMode,
   recordCount,
@@ -71,10 +72,12 @@ function snapshotOf({ presets, cars, race, records }: ExportData): Partial<Stora
   const settings: SettingRecord[] = [];
   if (cars) settings.push({ key: CARS_SETTING, value: cars });
   if (race !== undefined) settings.push({ key: RACE_SETTING, value: race });
-  // Only the three tables, by name: whatever else `records` holds must not replace the profiles or the settings.
-  const kept: Partial<UserRecords> = records
-    ? { collection: records.collection, trackPieces: records.trackPieces, layouts: records.layouts }
-    : {};
+  // Only the three tables the file has, by name: whatever else `records` holds must not replace the profiles or the
+  // settings, and a table the file does not have must not be emptied.
+  const kept: Partial<UserRecords> = {};
+  if (records?.collection) kept.collection = records.collection;
+  if (records?.trackPieces) kept.trackPieces = records.trackPieces;
+  if (records?.layouts) kept.layouts = records.layouts;
   return { profiles: profileRecords(presets), settings, ...kept };
 }
 
@@ -82,7 +85,7 @@ function importSummary({ presets, cars, race, records }: ExportData): string {
   const parts = [`${Object.keys(presets).length} profile(s)`];
   if (cars) parts.push("the settings of the 6 cars");
   if (race !== undefined) parts.push("the race settings");
-  const count = records ? recordCount({ profiles: [], settings: [], ...records }) : 0;
+  const count = records ? recordCount({ ...emptySnapshot(), ...records }) : 0;
   if (count > 0) parts.push(`${count} record(s)`);
   return parts.join(", ");
 }
