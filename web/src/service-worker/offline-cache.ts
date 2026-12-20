@@ -17,6 +17,12 @@ const PREFIX = "arc-page-";
 const INDEX = "/index.html";
 
 /**
+ * When the cache of a version was installed, kept in it beside the files: the names of the versions are hashes, which
+ * tell no order. A hidden path, which the server never serves and the page never asks for.
+ */
+const INSTALLED = "/.arc-installed";
+
+/**
  * The page's files, kept in the cache of the build, so that the page loads when the server is slow or cannot be reached.
  * The api is never cached: the profiles stay the server's.
  */
@@ -40,18 +46,38 @@ export class OfflineCache {
     return PREFIX + this.#build.version;
   }
 
-  /** Keeps every file of the build. One that fails fails the install: the browser tries again later. */
+  /**
+   * Keeps every file of the build, and first when it was installed. One file that fails fails the install: the browser
+   * tries again later.
+   */
   async install() {
     const cache = await this.#caches.open(this.name);
+    await cache.put(INSTALLED, new Response(String(Date.now())));
     await cache.addAll([...this.#build.files]);
   }
 
-  /** Deletes the caches of the other versions. */
+  /**
+   * Deletes the caches of the versions installed before this one. A newer version may be installing its own meanwhile:
+   * that one is kept, as it runs next.
+   */
   async activate() {
-    const names = await this.#caches.keys();
-    await Promise.all(
-      names.filter((name) => name.startsWith(PREFIX) && name !== this.name).map((name) => this.#caches.delete(name)),
+    const installed = await this.#installed(this.name);
+    const names = (await this.#caches.keys()).filter((name) => name.startsWith(PREFIX) && name !== this.name);
+    const older = await Promise.all(
+      names.map(async (name) => {
+        const other = await this.#installed(name);
+        // No date: the cache of a version from before the dates.
+        return other === null || installed === null || other < installed;
+      }),
     );
+    await Promise.all(names.filter((_, i) => older[i]).map((name) => this.#caches.delete(name)));
+  }
+
+  /** When the cache `name` was installed; null when it does not say. */
+  async #installed(name: string): Promise<number | null> {
+    const kept = await this.#caches.match(INSTALLED, { cacheName: name });
+    const time = kept ? Number(await kept.text()) : Number.NaN;
+    return Number.isFinite(time) ? time : null;
   }
 
   /** The answer to `request`, or null when the browser fetches it as if there were no service worker. */
@@ -63,8 +89,9 @@ export class OfflineCache {
   }
 
   /**
-   * A page, from the server while it answers in time, so that a new version shows at once. Else the kept page: when the
-   * server is slow, cannot be reached, or fails, as a proxy does with a 502 while the server is down.
+   * A page, from the server while it answers it in time, so that a new version shows at once. Else the kept page: when
+   * the server is slow, cannot be reached, or answers no page, as a proxy does while the server is down, with a 502, or
+   * the 404 of a route it dropped. The server itself answers every path of a page with `index.html`.
    */
   async #page(request: Request): Promise<Response> {
     const network = this.#fetch(request);
@@ -74,7 +101,7 @@ export class OfflineCache {
     });
     try {
       const response = await Promise.race([network, late]);
-      if (response.status < 500) return response;
+      if (response.ok || response.type === "opaqueredirect") return response;
     } catch {
       // Served from the cache below.
     } finally {

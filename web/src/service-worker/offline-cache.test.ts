@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pageBuild } from "#service-worker/build-plugin.ts";
+import { pageBuild, served } from "#service-worker/build-plugin.ts";
 import { OfflineCache } from "#service-worker/offline-cache.ts";
 
 const ORIGIN = "https://arc.example.com";
@@ -19,6 +19,10 @@ class FakeCache {
       if (!response.ok) throw new TypeError(`${path}: ${response.status}`);
       this.files.set(path, await response.text());
     }
+  }
+
+  async put(path: string, response: Response) {
+    this.files.set(path, await response.text());
   }
 }
 
@@ -51,7 +55,7 @@ class FakeCacheStorage {
   }
 }
 
-type ServerMode = "up" | "down" | "slow" | "502";
+type ServerMode = "up" | "down" | "slow" | "502" | "404";
 
 function setup(files = ["/index.html", "/assets/index-abc1.js", "/manifest.webmanifest"]) {
   let mode: ServerMode = "up";
@@ -62,6 +66,7 @@ function setup(files = ["/index.html", "/assets/index-abc1.js", "/manifest.webma
     requests.push(path);
     if (mode === "down") throw new TypeError("Failed to fetch");
     if (mode === "502") return new Response("Bad Gateway", { status: 502 });
+    if (mode === "404") return new Response("404 page not found", { status: 404 });
     if (mode === "slow") await new Promise((resolve) => setTimeout(resolve, 200));
     return new Response(`${path} ${version}`);
   };
@@ -92,15 +97,21 @@ const page = (path: string) => {
 const text = async (response: Promise<Response> | null) => (response ? (await response).text() : null);
 
 describe("OfflineCache", () => {
-  it("keeps the files of its build, and deletes the caches of the other versions", async () => {
+  it("keeps the files of its build, and deletes the caches of the versions installed before", async () => {
     const { caches, cache } = setup();
-    await caches.open("arc-page-0");
+    await caches.open("arc-page-undated");
+    const older = await caches.open("arc-page-0");
+    await older.put("/.arc-installed", new Response(String(Date.now() - 60_000)));
     await caches.open("other-app");
     await cache.install();
+    // A newer version, installing while this one activates.
+    const newer = await caches.open("arc-page-2");
+    await newer.put("/.arc-installed", new Response(String(Date.now() + 60_000)));
     await cache.activate();
 
-    expect([...caches.caches.keys()]).toEqual(["other-app", "arc-page-1"]);
+    expect([...caches.caches.keys()]).toEqual(["other-app", "arc-page-1", "arc-page-2"]);
     expect([...(caches.caches.get("arc-page-1")?.files.keys() ?? [])]).toEqual([
+      "/.arc-installed",
       "/index.html",
       "/assets/index-abc1.js",
       "/manifest.webmanifest",
@@ -118,6 +129,10 @@ describe("OfflineCache", () => {
     expect(await text(cache.respond(page("/course")))).toBe("/index.html v1");
 
     server("502");
+    expect(await text(cache.respond(page("/")))).toBe("/index.html v1");
+
+    // A proxy that dropped the route of the server while it is down.
+    server("404");
     expect(await text(cache.respond(page("/")))).toBe("/index.html v1");
 
     server("slow");
@@ -172,5 +187,17 @@ describe("pageBuild", () => {
     expect(one.files).toEqual(["/assets/a-1.js", "/index.html"]);
     expect(one.version).not.toBe(two.version);
     expect(pageBuild(new Map([["assets/a-1.js", "a"], ["index.html", "<html>"]])).version).toBe(one.version);
+  });
+});
+
+describe("served", () => {
+  it("leaves out the hidden files, which the server never serves", () => {
+    expect(served("icon-192.png")).toBe(true);
+    expect(served("assets/index-abc1.js")).toBe(true);
+    expect(served(".DS_Store")).toBe(false);
+    expect(served("icons/.DS_Store")).toBe(false);
+    expect(served(".vite/manifest.json")).toBe(false);
+    expect(served(".well-known/assetlinks.json")).toBe(true);
+    expect(served("icons/.well-known/x")).toBe(false);
   });
 });
