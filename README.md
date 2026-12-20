@@ -43,7 +43,7 @@ web/                    la page : React, TanStack Router, Vite
   server/               le serveur de debug, en Node : la page et la trace Bluetooth
 doc/protocol.md         le protocole BLE de la powerbase
 Dockerfile              image du serveur de debug
-.github/workflows/      tests à chaque PR ; depuis main, la page sur GitHub Pages et l'image sur GHCR
+.github/workflows/      tests à chaque PR ; l'image sur GHCR depuis main ; la page sur GitHub Pages à chaque version
 ```
 
 La connexion Bluetooth est créée une fois, au-dessus du routeur : changer de page ne la coupe pas.
@@ -107,6 +107,27 @@ cache s'il ne répond pas en 3 s, s'il est injoignable ou s'il répond une erreu
 dernière version. Le cache d'un nouveau build est prêt en arrière-plan, et pris une fois toutes les fenêtres de
 l'app fermées.
 
+## Publier une version
+
+La page de GitHub Pages n'est publiée qu'à une version : un tag `v<version>`, qui doit être la `version` de
+`web/package.json` (la CI le vérifie, et ne publie ni la page ni l'image sinon). Le numéro s'affiche en bas de la page.
+
+Une fois pour toutes, l'environnement `github-pages` doit accepter les tags `v*` (Settings → Environments →
+github-pages → Deployment branches and tags), sans quoi GitHub refuse le déploiement d'un tag :
+
+```bash
+gh api -X POST repos/4thlabs/arc-pro-tuner/environments/github-pages/deployment-branch-policies -f name='v*' -f type=tag
+```
+
+1. Changer la version dans une PR : `npm version 0.6.0 --no-git-tag-version` dans `web/`, puis merger.
+2. Sur `main` à jour, créer la release :
+
+   ```bash
+   gh release create v0.6.0 --generate-notes
+   ```
+
+   Le tag lance la CI : tests, puis la page sur GitHub Pages et l'image taguée `0.6.0`.
+
 ## Docker : le serveur de debug
 
 ```bash
@@ -115,8 +136,9 @@ docker run --rm -p 8000:80 -v arc-data:/data arc-pro-tuner
 ```
 
 L'image sert la page à la racine et garde la trace Bluetooth dans `/data/trace.log` : monte un volume sur `/data` pour
-la garder. Elle écoute sur le port 80 (variable `PORT`). La CI la construit à chaque PR, et la publie depuis `main` sur
-`ghcr.io/4thlabs/arc-pro-tuner` (tags `latest` et `sha-…`), pour amd64 et arm64.
+la garder. Elle écoute sur le port 80 (variable `PORT`). La CI la construit à chaque PR, et la publie sur
+`ghcr.io/4thlabs/arc-pro-tuner`, pour amd64 et arm64 : depuis `main` (tags `latest` et `sha-…`), et à chaque version
+(tags `0.5.0` et `0.5`).
 
 Pour s'en servir depuis un téléphone, il faut la servir en **https** (le Web Bluetooth l'exige hors de localhost), par
 exemple derrière Traefik :
