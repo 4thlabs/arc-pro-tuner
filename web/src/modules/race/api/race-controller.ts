@@ -52,6 +52,7 @@ export type RaceTrack = {
   lockPower(reason: string | null): void;
   setEnabled(enabled: readonly boolean[] | null): void;
   onPass(listener: (pass: { carId: number; time: number }) => void): () => void;
+  onLaneDoubleTap(listener: (carId: number) => void): () => void;
 };
 
 /** The clock and the timers, which tests replace. */
@@ -121,6 +122,9 @@ export class RaceController extends Store<RaceState> {
     this.#timers = timers;
 
     track.onPass(({ carId, time }) => this.#onPass(carId, time));
+    // A double tap on a controller's lane change button raises the yellow flag: the drivers' only way to ask for one
+    // from the track. Any controller, one that does not race included, as a marshal's.
+    track.onLaneDoubleTap((carId) => this.yellowFlag(`car ${carId}`));
     // Power cut or connection lost during the race: a yellow flag, the clock stops. Lost during the lights: they stop,
     // and wait for the powerbase.
     track.subscribe(() => {
@@ -162,8 +166,8 @@ export class RaceController extends Store<RaceState> {
     this.#startLights();
   }
 
-  /** Yellow flag: no power, the clock stops. During the restart's lights, they start again. */
-  yellowFlag() {
+  /** Yellow flag: no power, the clock stops. During the restart's lights, they start again. `by` says who asked. */
+  yellowFlag(by?: string) {
     const { phase } = this.state;
     if (phase === "countdown" && this.#elapsed > 0) {
       this.#clearTimer();
@@ -178,7 +182,7 @@ export class RaceController extends Store<RaceState> {
     this.#resumeTo = phase;
     this.#patch({ phase: "yellow" });
     this.#track.lockPower("Yellow flag");
-    this.#log.add("Yellow flag", "error");
+    this.#log.add(by ? `Yellow flag (${by})` : "Yellow flag", "error");
   }
 
   /** After a yellow flag: 3 lights, then green; the 5 of the start if the race never went green. */

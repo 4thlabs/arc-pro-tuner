@@ -20,7 +20,7 @@ It is online at **https://4thlabs.github.io/arc-pro-tuner/**: a static page, wit
 - by laps (N laps) or by time (X minutes), with the chosen cars (by default, those whose controller is plugged in);
 - start lights, with no power while they are red: no false start. The grid is behind the line: the first crossing starts lap 1;
 - live standings: laps, last and best lap, gap to the leader;
-- yellow flag (button or space bar): power cut, race clock stopped, restart after 3 lights. Cutting the power from elsewhere also raises the yellow flag;
+- yellow flag (button, space bar, or a double tap on a controller's lane change button): power cut, race clock stopped, restart after 3 lights. Cutting the power from elsewhere also raises the yellow flag;
 - finish: when the leader has finished (or the time is up), each car finishes its lap, and its power is cut when it crosses the line.
 
 **App**:

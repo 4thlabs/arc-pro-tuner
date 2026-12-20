@@ -70,9 +70,24 @@ describe("decodeThrottle", () => {
     expect(state.sequence).toBe(7);
     expect(state.timestamp).toBe(10000);
     expect(state.digital).toBe(true);
-    expect(state.cars[0]).toEqual({ trigger: 63, brake: true, lane: false, controllerVersion: 1, present: true });
+    expect(state.cars[0]).toEqual({
+      trigger: 63,
+      brake: true,
+      lane: false,
+      laneDoubleTap: false,
+      controllerVersion: 1,
+      present: true,
+    });
     expect(state.cars[1]).toMatchObject({ trigger: 10, brake: false, lane: true, present: false });
     expect(state.cars[2]?.present).toBe(true);
+  });
+
+  it("reads the double taps on the lane change button, one flag bit per car", () => {
+    // bit 0 digital, bit 3 car 2, bit 7 car 6
+    const state = decodeThrottle(view([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x89, 0, 0, 1, 1, 1, 1, 1, 1]));
+
+    expect(state.digital).toBe(true);
+    expect(state.cars.map((car) => car.laneDoubleTap)).toEqual([false, true, false, false, false, true]);
   });
 });
 
