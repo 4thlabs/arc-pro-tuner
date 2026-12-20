@@ -1,2 +1,10 @@
 *
-!src/
+!Cargo.toml
+!Cargo.lock
+!crates/
+!web/
+web/node_modules
+web/dist
+web/openapi.json
+web/src/libs/api/generated.ts
+web/src/routeTree.gen.ts

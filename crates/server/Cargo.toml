@@ -1,0 +1,23 @@
+[package]
+name = "arc-server"
+description = "The server of ARC Pro Tuner: its api, and the page it serves"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+arc-api = { workspace = true, features = ["server"] }
+axum.workspace = true
+quoll.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "rt-multi-thread", "sync"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+arc-api = { workspace = true, features = ["client"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
