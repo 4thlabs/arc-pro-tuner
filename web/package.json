@@ -12,11 +12,11 @@
   "scripts": {
     "dev": "vite",
     "build": "tsr generate && tsc --noEmit && vite build",
+    "serve": "node server/main.ts",
     "test": "vitest run",
     "typecheck": "tsr generate && tsc --noEmit"
   },
   "dependencies": {
-    "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-router": "^1.171.0",
     "react": "~19.3.0",
     "react-dom": "~19.3.0"
@@ -32,7 +32,6 @@
     "@types/web-bluetooth": "^0.0.22",
     "@vitejs/plugin-react": "^6.3.1",
     "happy-dom": "^21.0.4",
-    "orval": "^8.54.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"

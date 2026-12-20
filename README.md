@@ -2,6 +2,8 @@
 
 Petite app web pour régler la powerbase **Scalextric ARC Pro** en Bluetooth et y faire des courses, directement depuis le navigateur.
 
+Elle est en ligne sur **https://4thlabs.github.io/arc-pro-tuner/** : une page statique, sans serveur, dont les données restent dans le navigateur.
+
 **Profils** :
 
 - profil de gâchette de chaque manette (préréglages, réglage zone morte / départ / max / courbe, ou courbe dessinée au doigt) ;
@@ -10,7 +12,7 @@ Petite app web pour régler la powerbase **Scalextric ARC Pro** en Bluetooth et 
 - gâchette, frein et changement de voie en direct ;
 - chrono au tour de chaque voiture (dernier, meilleur, 5 derniers) ;
 - pace car : la powerbase fait rouler une voiture seule, à la vitesse réglée ;
-- profils perso : enregistre un profil sous un nom pour le réutiliser sur n'importe quelle voiture. Ils sont gardés sur le serveur (`profiles.json`), donc partagés entre tes appareils ;
+- profils perso : enregistre un profil sous un nom pour le réutiliser sur n'importe quelle voiture. Ils sont gardés dans le navigateur ;
 - export / import en JSON de tes profils et des réglages des 6 voitures, pour les sauvegarder ou les passer d'un appareil à l'autre.
 
 **Course** :
@@ -24,43 +26,44 @@ Petite app web pour régler la powerbase **Scalextric ARC Pro** en Bluetooth et 
 **Application** :
 
 - s'installe depuis Chrome ou Edge (ordi et Android) et s'ouvre dans sa propre fenêtre, sans la barre du navigateur ;
-- se charge même quand le serveur est lent ou injoignable : la page est gardée en cache (les profils restent servis par l'API) ;
+- se charge même hors ligne : la page est gardée en cache ;
 - garde l'écran allumé tant que la powerbase est connectée, en course comme en roulage libre (Chrome, Edge, Android, Safari iOS 16.4+) : une icône ☀ dans l'en-tête le montre.
 
-Les réglages des voitures et de la course sont gardés dans le navigateur. Le protocole est décrit dans [doc/protocol.md](doc/protocol.md).
+Les profils, les réglages des voitures et ceux de la course sont gardés dans le navigateur : pense à exporter tes profils pour les sauvegarder. Le protocole est décrit dans [doc/protocol.md](doc/protocol.md).
 
 ## Structure
 
 ```
-Cargo.toml              workspace Rust + config de `cargo quoll`
-crates/api              le contrat de l'API (Quoll), d'où sort openapi.json
-crates/server           le serveur : l'API et la page construite
-web/                    la page : React, TanStack Router et Query, Vite
+web/                    la page : React, TanStack Router, Vite
   src/libs/powerbase/   le protocole BLE, les courbes, le chrono et la connexion Web Bluetooth (TS pur, testé)
   src/modules/          common, track (connexion, courant, pace car, tours), tuning (réglages et profils), race (course), debug (trace), screen (écran allumé)
   src/routes/           une page par fichier ; _app/route.tsx est le cadre
   src/service-worker/   le service worker qui garde la page en cache, et le plugin Vite qui y écrit les fichiers du build
   public/               le manifest et les icônes de l'app installée
+  server/               le serveur de debug, en Node : la page et la trace Bluetooth
 doc/protocol.md         le protocole BLE de la powerbase
-Dockerfile              image : le serveur Rust qui sert la page
-.github/workflows/      tests Rust et web à chaque PR, image publiée sur GHCR depuis main
+Dockerfile              image du serveur de debug
+.github/workflows/      tests à chaque PR ; depuis main, la page sur GitHub Pages et l'image sur GHCR
 ```
 
 La connexion Bluetooth est créée une fois, au-dessus du routeur : changer de page ne la coupe pas.
+
+La version précédente, avec les profils gardés par un serveur Rust, est sur la branche `server-version`.
 
 ## Lancer en local
 
 Le Web Bluetooth ne marche qu'en **https** ou sur **localhost**, avec Chrome ou Edge (ordi ou Android). Sur iPhone, il faut le navigateur Bluefy.
 
-Il faut Node 22+, Rust et `cargo quoll` :
+Il faut Node 22.18+ :
 
 ```bash
-cargo install --git https://github.com/4thlabs/quoll --tag v0.18.0 quoll-cli --locked
-npm ci --prefix web
-cargo quoll dev
+cd web
+npm ci
+npm run dev      # Vite, sur http://localhost:5173/
+npm test
 ```
 
-`cargo quoll dev` écrit openapi.json et le client TypeScript, lance le serveur sur le port 3021 et Vite, qui sert la page et redirige `/api` vers le serveur. Les tests de la page : `npm test --prefix web` ; ceux du serveur : `cargo test`.
+`npm run build` construit la page dans `web/dist`, pour la racine d'un site. Pour un sous-dossier, comme sur GitHub Pages, `ARC_BASE=/arc-pro-tuner/ npm run build`.
 
 ### Mode debug : la trace Bluetooth
 
@@ -68,15 +71,23 @@ Pour comprendre ce que la powerbase reçoit et envoie, la page peut tracer tout 
 profil écrits, chaque notification reçue (Throttle, Slot, Track et les autres), ce que la connexion a trouvé, le
 journal et les phases de la course.
 
-1. Lancer le serveur avec `ARC_TRACE_FILE=data/trace.log` : il ajoute la trace à ce fichier. Sans cette variable, il
-   ne garde aucune trace.
-2. Ouvrir la page avec `?debug` (par exemple `http://localhost:3021/?debug`). Le mode reste actif d'une visite à
+La trace part au **serveur de debug**, qui l'ajoute à un fichier. La page doit donc être servie par lui (ou par Vite, qui
+fait la même chose), pas par GitHub Pages.
+
+1. Lancer le serveur avec `ARC_TRACE_FILE`, au choix :
+   - `ARC_TRACE_FILE=data/trace.log npm run dev` : Vite, la page à jour à chaque modification ;
+   - `npm run build && ARC_TRACE_FILE=data/trace.log npm run serve` : le serveur de debug, sur le port 8000 (variables
+     `HOST`, `PORT`, et `ARC_PAGE_DIR` pour le dossier de la page, `dist` par défaut) ;
+   - l'image Docker (plus bas), qui garde la trace dans `/data/trace.log`.
+
+   Sans cette variable, aucune trace n'est gardée.
+2. Ouvrir la page avec `?debug` (par exemple `http://localhost:8000/?debug`). Le mode reste actif d'une visite à
    l'autre ; `?debug=0` l'arrête.
 3. Un badge « Trace » apparaît dans l'en-tête. Quand quelque chose cloche sur la piste, appuyer sur **M** (ou sur le
    badge) : un marqueur est posé dans la trace à ce moment-là.
 
-La route de trace n'a pas d'authentification : n'active `ARC_TRACE_FILE` que pour déboguer, sur un réseau de confiance.
-Le serveur arrête d'écrire quand le fichier atteint 64 Mo.
+La route de trace n'a pas d'authentification : ne lance le serveur de debug que sur un réseau de confiance. Il arrête
+d'écrire quand le fichier atteint 64 Mo.
 
 Chaque ligne commence par le temps en secondes depuis le chargement de la page, puis `tx` (envoyé) ou `rx` (reçu), la
 caractéristique et les octets en hexadécimal.
@@ -90,27 +101,30 @@ Ouvrir la page en **https** (ou sur localhost), puis :
 - Safari sur iPhone : partager → « Sur l'écran d'accueil ». Le Web Bluetooth n'y marche pas : pour se connecter, il faut
   toujours Bluefy.
 
-Le service worker n'est enregistré que dans un build (`cargo quoll build`, l'image Docker), pas sous `cargo quoll dev`.
-Il garde tous les fichiers de la page. Chaque page est demandée au serveur d'abord, et servie depuis le cache s'il ne
-répond pas en 3 s, s'il est injoignable ou s'il répond une erreur 5xx. Quand il répond, la page est donc toujours la
+Le service worker n'est enregistré que dans un build (GitHub Pages, `npm run serve`, l'image Docker), pas sous
+`npm run dev`. Il garde tous les fichiers de la page. Chaque page est demandée au serveur d'abord, et servie depuis le
+cache s'il ne répond pas en 3 s, s'il est injoignable ou s'il répond une erreur. Quand il répond, la page est donc toujours la
 dernière version. Le cache d'un nouveau build est prêt en arrière-plan, et pris une fois toutes les fenêtres de
 l'app fermées.
 
-## Docker
+## Docker : le serveur de debug
 
 ```bash
 docker build -t arc-pro-tuner .
 docker run --rm -p 8000:80 -v arc-data:/data arc-pro-tuner
 ```
 
-La CI lance les tests Rust et web à chaque PR. L'image écoute sur le port 80 (variable `PORT`), comme l'ancienne image nginx. Les profils enregistrés sont dans `/data/profiles.json` : monte un volume sur `/data` pour les garder (en local, `cargo quoll dev` les met dans `data/`). Elle n'est construite que sur `main`, puis publiée sur `ghcr.io/4thlabs/arc-pro-tunner` (tags `latest` et `sha-…`).
+L'image sert la page à la racine et garde la trace Bluetooth dans `/data/trace.log` : monte un volume sur `/data` pour
+la garder. Elle écoute sur le port 80 (variable `PORT`). La CI la construit à chaque PR, et la publie depuis `main` sur
+`ghcr.io/4thlabs/arc-pro-tuner` (tags `latest` et `sha-…`), pour amd64 et arm64.
 
-Exemple de stack Swarm derrière Traefik (à adapter à ta config) :
+Pour s'en servir depuis un téléphone, il faut la servir en **https** (le Web Bluetooth l'exige hors de localhost), par
+exemple derrière Traefik :
 
 ```yaml
 services:
   arc-tuner:
-    image: ghcr.io/4thlabs/arc-pro-tunner:latest
+    image: ghcr.io/4thlabs/arc-pro-tuner:latest
     networks: [traefik]
     volumes:
       - arc-data:/data

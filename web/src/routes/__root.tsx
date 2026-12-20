@@ -1,5 +1,4 @@
-import { createRootRouteWithContext } from "@tanstack/react-router";
-import type { RouterContext } from "#router.ts";
+import { createRootRoute } from "@tanstack/react-router";
 
-/** The root of every route, which hands them the router's context. The frame is `_app`'s. */
-export const Route = createRootRouteWithContext<RouterContext>()({});
+/** The root of every route. The frame is `_app`'s. */
+export const Route = createRootRoute();

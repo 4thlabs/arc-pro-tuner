@@ -4,42 +4,16 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  rust:
-    name: Rust
-    runs-on: ubuntu-latest
-    env:
-      CARGO_TERM_COLOR: always
-      RUSTFLAGS: -D warnings
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Check formatting
-        run: cargo fmt --all --check
-
-      - name: Clippy
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-
-      - name: Run tests
-        run: cargo test --workspace --all-features --locked
-
-  # The page, written from the contract of the commit, type-checked, bundled, then its tests: a change of the contract
-  # that breaks the page breaks the pull request.
+  # The page and the debug server: type-checked, bundled, then their tests.
   web:
     name: Web
     runs-on: ubuntu-latest
-    env:
-      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v4
 
@@ -49,39 +23,67 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: npm ci
+        working-directory: web
 
-      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: npm run build
+        working-directory: web
 
-      # At the tag of the quoll the contract uses; kept in ~/.cargo/bin by the cache.
-      - name: Install cargo quoll
-        run: cargo install --git https://github.com/4thlabs/quoll --tag v0.18.0 quoll-cli --locked
+      - name: Test
+        run: npm test
+        working-directory: web
+
+  # The page on GitHub Pages, from main only, under `/<repo>/`. A path with no file gets `404.html`, a copy of the page,
+  # whose router reads the path.
+  pages:
+    name: GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: web
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
       - name: Install dependencies
         run: npm ci
         working-directory: web
 
       - name: Build
-        run: cargo quoll build
-
-      - name: Test
-        run: npm test
+        run: npm run build && cp dist/index.html dist/404.html
         working-directory: web
+        env:
+          ARC_BASE: /${{ github.event.repository.name }}/
 
-  # The image, built from main only, on a native runner per platform: Rust under QEMU would take too long.
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/dist
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+  # The debug server's image: built for every pull request, pushed from main only. The page is built once, on the
+  # runner's platform, and the image of each platform only copies it beside the server: no emulation.
   image:
-    name: Image (${{ matrix.platform }})
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [rust, web]
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/amd64
-            runner: ubuntu-latest
-          - platform: linux/arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+    name: Image
+    needs: web
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
@@ -91,49 +93,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # Pushed by digest only: the tags are attached to the manifest in `manifest`.
-      - name: Build and push by digest
-        id: build
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: ${{ matrix.platform }}
-          outputs: type=image,name=ghcr.io/${{ github.repository }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=gha,scope=${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.platform }}
-
-      - name: Export digest
-        run: |
-          mkdir -p /tmp/digests
-          digest="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${digest#sha256:}"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: digest-${{ strategy.job-index }}
-          path: /tmp/digests/*
-          retention-days: 1
-
-  manifest:
-    name: Publish image
-    needs: image
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: /tmp/digests
-          pattern: digest-*
-          merge-multiple: true
-
-      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -147,8 +107,12 @@ jobs:
             type=raw,value=latest
             type=sha
 
-      - name: Create the manifest list
-        working-directory: /tmp/digests
-        run: |
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf 'ghcr.io/${{ github.repository }}@sha256:%s ' *)
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

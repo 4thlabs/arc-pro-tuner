@@ -7,7 +7,7 @@ import type { PageBuild } from "#service-worker/offline-cache.ts";
 /** The entry of the service worker in `build.rolldownOptions.input`. */
 export const SERVICE_WORKER_ENTRY = "sw";
 
-/** Where the service worker is served: at the root, so that its scope is the whole page. */
+/** Where the service worker is served: in the page's folder, so that its scope is the whole page. */
 export const SERVICE_WORKER_FILE = "sw.js";
 
 /** The global `sw.ts` reads, which the build replaces with the build's `PageBuild`. */
@@ -35,7 +35,7 @@ export function serviceWorkerBuild(): Plugin {
 
       const contents = new Map<string, string | Uint8Array>();
       for (const file of Object.values(bundle)) {
-        // Vite's manifest is for the server, which never serves a hidden file.
+        // A hidden file is never served.
         if (file.fileName === SERVICE_WORKER_FILE || !served(file.fileName)) continue;
         contents.set(file.fileName, file.type === "chunk" ? file.code : file.source);
       }
@@ -47,20 +47,20 @@ export function serviceWorkerBuild(): Plugin {
         }
       }
 
-      const build = pageBuild(contents);
+      const build = pageBuild(contents, config.base);
       worker.code = worker.code.replaceAll(PLACEHOLDER, JSON.stringify(build));
     },
   };
 }
 
-/** The `PageBuild` of the files of `contents`, by their path under the page. */
-export function pageBuild(contents: ReadonlyMap<string, string | Uint8Array>): PageBuild {
+/** The `PageBuild` of the files of `contents`, by their path under the page's folder `base`. */
+export function pageBuild(contents: ReadonlyMap<string, string | Uint8Array>, base = "/"): PageBuild {
   const names = [...contents.keys()].sort();
-  const hash = createHash("sha256");
+  const hash = createHash("sha256").update(base).update("\0");
   for (const name of names) {
     hash.update(name).update("\0").update(contents.get(name) ?? "").update("\0");
   }
-  return { version: hash.digest("hex").slice(0, 16), files: names.map((name) => `/${name}`) };
+  return { version: hash.digest("hex").slice(0, 16), base, files: names.map((name) => base + name) };
 }
 
 /**

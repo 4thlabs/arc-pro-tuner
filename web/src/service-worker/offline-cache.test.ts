@@ -57,7 +57,7 @@ class FakeCacheStorage {
 
 type ServerMode = "up" | "down" | "slow" | "502" | "404";
 
-function setup(files = ["/index.html", "/assets/index-abc1.js", "/manifest.webmanifest"]) {
+function setup(files = ["/index.html", "/assets/index-abc1.js", "/manifest.webmanifest"], base = "/") {
   let mode: ServerMode = "up";
   let version = "v1";
   const requests: string[] = [];
@@ -71,7 +71,7 @@ function setup(files = ["/index.html", "/assets/index-abc1.js", "/manifest.webma
     return new Response(`${path} ${version}`);
   };
   const caches = new FakeCacheStorage(server);
-  const build = { version: "1", files };
+  const build = { version: "1", base, files };
   const cache = new OfflineCache(build, {
     caches: caches as unknown as CacheStorage,
     fetch: server,
@@ -171,22 +171,37 @@ describe("OfflineCache", () => {
 
   it("leaves the api, other methods and other origins to the browser", () => {
     const { cache } = setup();
-    expect(cache.respond(new Request(`${ORIGIN}/api/profiles`))).toBeNull();
+    expect(cache.respond(new Request(`${ORIGIN}/api/debug/trace`))).toBeNull();
     expect(cache.respond(new Request(`${ORIGIN}/api`))).toBeNull();
     expect(cache.respond(new Request(`${ORIGIN}/`, { method: "POST" }))).toBeNull();
     expect(cache.respond(new Request("https://fonts.example.com/font.woff2"))).toBeNull();
     expect(cache.respond(new Request(`${ORIGIN}/apiary.png`))).not.toBeNull();
   });
+
+  it("keeps a page served from a folder, as on GitHub Pages, under that folder", async () => {
+    const { caches, cache, server } = setup(["/arc-pro-tuner/index.html", "/arc-pro-tuner/assets/index-abc1.js"], "/arc-pro-tuner/");
+    await cache.install();
+    server("404");
+
+    expect([...(caches.caches.get("arc-page-1")?.files.keys() ?? [])][0]).toBe("/arc-pro-tuner/.arc-installed");
+    expect(await text(cache.respond(page("/arc-pro-tuner/course")))).toBe("/arc-pro-tuner/index.html v1");
+    expect(cache.respond(new Request(`${ORIGIN}/arc-pro-tuner/api/health`))).toBeNull();
+    expect(cache.respond(new Request(`${ORIGIN}/api/health`))).not.toBeNull();
+  });
 });
 
 describe("pageBuild", () => {
-  it("lists the files from the root, and changes its version with any content", () => {
+  it("lists the files from the page's folder, and changes its version with any content", () => {
     const one = pageBuild(new Map([["index.html", "<html>"], ["assets/a-1.js", "a"]]));
     const two = pageBuild(new Map([["index.html", "<html>"], ["assets/a-1.js", "b"]]));
 
     expect(one.files).toEqual(["/assets/a-1.js", "/index.html"]);
     expect(one.version).not.toBe(two.version);
     expect(pageBuild(new Map([["assets/a-1.js", "a"], ["index.html", "<html>"]])).version).toBe(one.version);
+
+    const pages = pageBuild(new Map([["index.html", "<html>"], ["assets/a-1.js", "a"]]), "/arc-pro-tuner/");
+    expect(pages.files).toEqual(["/arc-pro-tuner/assets/a-1.js", "/arc-pro-tuner/index.html"]);
+    expect(pages.version).not.toBe(one.version);
   });
 });
 

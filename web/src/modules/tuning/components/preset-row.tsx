@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { IconButton } from "#modules/common/components/icon-button.tsx";
+import { useEventLog } from "#modules/common/hooks/use-event-log.ts";
 import { CUSTOM_PRESET, PRESETS, USER_PRESET_PREFIX, userPresetName } from "#modules/tuning/helpers/presets.ts";
-import { useRemoveProfile, useSaveProfile } from "#modules/tuning/hooks/use-profiles.ts";
 import { useTuning, useTuningState } from "#modules/tuning/hooks/use-tuning.ts";
 
 const NAME_MAX = 40;
@@ -14,9 +14,8 @@ type Mode = "idle" | "saving" | "deleting";
  */
 export function PresetRow({ carId }: { carId: number }) {
   const tuning = useTuning();
+  const log = useEventLog();
   const preset = useTuningState((state) => state.cars[carId - 1]?.preset ?? CUSTOM_PRESET);
-  const save = useSaveProfile();
-  const remove = useRemoveProfile();
   const [mode, setMode] = useState<Mode>("idle");
   const [name, setName] = useState("");
   const savedName = userPresetName(preset);
@@ -26,7 +25,16 @@ export function PresetRow({ carId }: { carId: number }) {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (trimmed) save.mutate({ carId, name: trimmed }, { onSuccess: () => setMode("idle") });
+    if (!trimmed) return;
+    tuning.savePreset(carId, trimmed);
+    log.add(`Profil « ${trimmed} » enregistré`, "ok");
+    setMode("idle");
+  };
+
+  const remove = (name: string) => {
+    tuning.deletePreset(name);
+    log.add(`Profil « ${name} » supprimé`);
+    setMode("idle");
   };
 
   if (mode === "saving") {
@@ -43,7 +51,7 @@ export function PresetRow({ carId }: { carId: number }) {
           onChange={(event) => setName(event.target.value)}
           onKeyDown={(event) => event.key === "Escape" && setMode("idle")}
         />
-        <button type="submit" className={replaces ? "danger" : "go"} disabled={!trimmed || save.isPending}>
+        <button type="submit" className={replaces ? "danger" : "go"} disabled={!trimmed}>
           {replaces ? "Remplacer" : "OK"}
         </button>
         <IconButton label="Annuler" icon="close" onClick={() => setMode("idle")} />
@@ -55,12 +63,7 @@ export function PresetRow({ carId }: { carId: number }) {
     return (
       <div className="preset">
         <span className="confirm">Supprimer « {savedName} » ?</span>
-        <button
-          type="button"
-          className="danger"
-          disabled={remove.isPending}
-          onClick={() => remove.mutate(savedName, { onSuccess: () => setMode("idle") })}
-        >
+        <button type="button" className="danger" onClick={() => remove(savedName)}>
           Supprimer
         </button>
         <IconButton label="Annuler" icon="close" onClick={() => setMode("idle")} />
