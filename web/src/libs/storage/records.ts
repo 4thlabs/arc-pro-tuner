@@ -1,5 +1,14 @@
-// The user's personal data kept in IndexedDB, and the checks of what is read back: a file or an old database may hold
-// anything. The collection (#16) and the track builder (#8) add their fields here, with a new database version.
+// The user's data kept in IndexedDB, and the checks of what is read back: a file or an old database may hold anything.
+// The collection (#16) and the track builder (#8) add their fields here, with a new database version.
+
+/**
+ * A throttle profile the user saved, by name (the built-in ones are in the code, never stored). Its curve's fields are
+ * checked by the area that knows their limits (tuning): the storage only needs the name.
+ */
+export type ProfileRecord = { name: string; [field: string]: unknown };
+
+/** A setting of the page, by key (the 6 cars, the race): its value is checked by the area that owns it. */
+export type SettingRecord = { key: string; value: unknown };
 
 /** Where a car of the collection stands for the user. */
 export type CollectionStatus = "owned" | "wanted";
@@ -45,15 +54,23 @@ export type Layout = {
 
 /** All the records of the storage at once: what an export holds, and what an import restores. */
 export type StorageSnapshot = {
+  profiles: ProfileRecord[];
+  settings: SettingRecord[];
   collection: CollectionCar[];
   trackPieces: TrackPieceCount[];
   layouts: Layout[];
 };
 
 /** A snapshot with no record. */
-export const emptySnapshot = (): StorageSnapshot => ({ collection: [], trackPieces: [], layouts: [] });
+export const emptySnapshot = (): StorageSnapshot => ({
+  profiles: [],
+  settings: [],
+  collection: [],
+  trackPieces: [],
+  layouts: [],
+});
 
-/** The number of records of a snapshot. */
+/** The number of the user's records of a snapshot: the collection, the track pieces, the layouts. */
 export const recordCount = ({ collection, trackPieces, layouts }: StorageSnapshot) =>
   collection.length + trackPieces.length + layouts.length;
 
@@ -71,6 +88,16 @@ function recordsOf<T>(input: unknown, read: (raw: Raw) => T | null): T[] {
     const record = raw ? read(raw) : null;
     return record ? [record] : [];
   });
+}
+
+function readProfile(raw: Raw): ProfileRecord | null {
+  const name = text(raw.name).trim().slice(0, 40);
+  return name ? { ...raw, name } : null;
+}
+
+function readSetting(raw: Raw): SettingRecord | null {
+  const key = text(raw.key).trim();
+  return key && "value" in raw ? { key, value: raw.value } : null;
 }
 
 function readCollectionCar(raw: Raw): CollectionCar | null {
@@ -113,6 +140,8 @@ function lastByKey<T>(records: T[], key: (record: T) => string): T[] {
 export function sanitizeSnapshot(input: unknown): StorageSnapshot {
   const raw = asRaw(input) ?? {};
   return {
+    profiles: lastByKey(recordsOf(raw.profiles, readProfile), (profile) => profile.name),
+    settings: lastByKey(recordsOf(raw.settings, readSetting), (setting) => setting.key),
     collection: lastByKey(recordsOf(raw.collection, readCollectionCar), (car) => car.carId),
     trackPieces: lastByKey(recordsOf(raw.trackPieces, readTrackPieceCount), (piece) => piece.ref),
     layouts: lastByKey(recordsOf(raw.layouts, readLayout), (layout) => layout.id),

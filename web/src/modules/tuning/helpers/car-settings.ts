@@ -1,4 +1,5 @@
 import { buildProfile, CAR_COUNT, type CurveSettings, PROFILE_LENGTH } from "#libs/powerbase";
+import type { ProfileRecord } from "#libs/storage";
 import { CUSTOM_PRESET, isBuiltInPreset, PRESETS, userPresetName } from "#modules/tuning/helpers/presets.ts";
 
 /** A throttle curve: its settings, and the 64 values sent to the powerbase (drawn by hand, they match no settings). */
@@ -41,6 +42,14 @@ const toNumber = (value: unknown, fallback: number, { min, max }: { min: number;
 
 type Raw = Record<string, unknown>;
 const asRaw = (raw: unknown): Raw => (raw && typeof raw === "object" ? (raw as Raw) : {});
+
+/** The user's profiles as the storage keeps them: one record each, by name. */
+export const profileRecords = (presets: UserPresets): ProfileRecord[] =>
+  Object.entries(presets).map(([name, profile]) => ({ ...profile, name }));
+
+/** The user's profiles of the storage's records, checked. */
+export const presetsOf = (records: readonly ProfileRecord[]): UserPresets =>
+  sanitizePresets(Object.fromEntries(records.map(({ name, ...profile }) => [name, profile])));
 
 /** The profile of a built-in preset. */
 export function presetProfile(key: keyof typeof PRESETS): Profile {

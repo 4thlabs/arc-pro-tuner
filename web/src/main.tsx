@@ -12,7 +12,7 @@ if (!root) {
   throw new Error("index.html has no #root to render the page in");
 }
 
-const { router, ...services } = createPage();
+const { router, ...services } = await createPage();
 registerServiceWorker();
 
 createRoot(root).render(

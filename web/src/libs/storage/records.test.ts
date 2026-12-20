@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { sanitizeSnapshot } from "./records.ts";
+import { emptySnapshot, sanitizeSnapshot } from "./records.ts";
 
 describe("sanitizeSnapshot", () => {
   it("is empty for anything but a snapshot", () => {
     for (const input of [null, 42, "x", [], { collection: "x" }]) {
-      expect(sanitizeSnapshot(input)).toEqual({ collection: [], trackPieces: [], layouts: [] });
+      expect(sanitizeSnapshot(input)).toEqual(emptySnapshot());
     }
   });
 
@@ -21,6 +21,8 @@ describe("sanitizeSnapshot", () => {
     });
 
     expect(snapshot).toEqual({
+      profiles: [],
+      settings: [],
       collection: [{ carId: "slotit-ca02m", status: "owned", note: "", updatedAt: "" }],
       trackPieces: [{ ref: "C8205", count: 8 }],
       layouts: [
@@ -44,5 +46,15 @@ describe("sanitizeSnapshot", () => {
     });
 
     expect(snapshot.trackPieces).toEqual([{ ref: "C8205", count: 5 }]);
+  });
+
+  it("keeps the profiles and settings by name and key, their fields unchecked", () => {
+    const snapshot = sanitizeSnapshot({
+      profiles: [{ name: " Rain ", max: 80 }, { name: "" }, { max: 1 }],
+      settings: [{ key: "cars", value: [1, 2] }, { key: "race" }, { value: 1 }],
+    });
+
+    expect(snapshot.profiles).toEqual([{ name: "Rain", max: 80 }]);
+    expect(snapshot.settings).toEqual([{ key: "cars", value: [1, 2] }]);
   });
 });

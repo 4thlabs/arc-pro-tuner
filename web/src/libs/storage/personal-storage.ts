@@ -1,8 +1,10 @@
-import { Dexie, type EntityTable } from "dexie";
+import { Dexie, type EntityTable, liveQuery } from "dexie";
 import {
   type CollectionCar,
   type Layout,
+  type ProfileRecord,
   recordCount,
+  type SettingRecord,
   sanitizeSnapshot,
   type StorageSnapshot,
   type TrackPieceCount,
@@ -19,11 +21,16 @@ const LAST_EXPORT_KEY = "lastExportAt";
 // Typed by assertion rather than by subclassing Dexie: a subclass's declared fields would be reset after Dexie's
 // constructor creates the tables (class fields are defined after `super`).
 type Database = Dexie & {
+  profiles: EntityTable<ProfileRecord, "name">;
+  settings: EntityTable<SettingRecord, "key">;
   collection: EntityTable<CollectionCar, "carId">;
   trackPieces: EntityTable<TrackPieceCount, "ref">;
   layouts: EntityTable<Layout, "id">;
   meta: EntityTable<MetaEntry, "key">;
 };
+
+/** The tables a replacing import empties first, when the snapshot has them. Settings are never emptied. */
+const REPLACEABLE = ["profiles", "collection", "trackPieces", "layouts"] as const;
 
 /** How an import treats the records already kept. */
 export type RestoreMode = "merge" | "replace";
@@ -38,8 +45,9 @@ export type PersonalStorageOptions = {
 };
 
 /**
- * The user's personal data in the browser's IndexedDB: the collection, the track pieces owned, the layouts, and the
- * date of the last export. The page's areas go through it; none of them opens IndexedDB itself.
+ * The user's data in the browser's IndexedDB: the profiles they saved, the page's settings, the collection, the track
+ * pieces owned, the layouts, and the date of the last export. The page's areas go through it; none of them opens
+ * IndexedDB itself.
  */
 export class PersonalStorage {
   readonly #db: Database;
@@ -49,6 +57,8 @@ export class PersonalStorage {
     const db = new Dexie(name, { ...(indexedDB && { indexedDB }), ...(IDBKeyRange && { IDBKeyRange }) }) as Database;
     // A change of the stores is a new version, never an edit of this one: Dexie upgrades the users' databases.
     db.version(1).stores({
+      profiles: "name",
+      settings: "key",
       collection: "carId, status",
       trackPieces: "ref",
       layouts: "id, name",
@@ -57,11 +67,45 @@ export class PersonalStorage {
     this.#db = db;
   }
 
+  /** The profiles, unchecked: their fields are the tuning area's to check. */
+  profiles(): Promise<ProfileRecord[]> {
+    return this.#db.profiles.toArray();
+  }
+
+  /**
+   * Calls `listener` with the profiles now, then each time they change, in this tab or another one. Returns the
+   * function that stops it.
+   */
+  watchProfiles(listener: (profiles: ProfileRecord[]) => void, onError: (error: unknown) => void): () => void {
+    const subscription = liveQuery(() => this.#db.profiles.toArray()).subscribe({ next: listener, error: onError });
+    return () => subscription.unsubscribe();
+  }
+
+  /** Saves a profile, replacing one of the same name. */
+  async putProfile(profile: ProfileRecord): Promise<void> {
+    await this.#db.profiles.put(profile);
+  }
+
+  async deleteProfile(name: string): Promise<void> {
+    await this.#db.profiles.delete(name);
+  }
+
+  /** The value of a setting, unchecked, or undefined if it was never saved. */
+  async setting(key: string): Promise<unknown> {
+    return (await this.#db.settings.get(key))?.value;
+  }
+
+  async putSetting(key: string, value: unknown): Promise<void> {
+    await this.#db.settings.put({ key, value });
+  }
+
   /** Every record, for an export. */
   async snapshot(): Promise<StorageSnapshot> {
     const db = this.#db;
-    return db.transaction("r", [db.collection, db.trackPieces, db.layouts], async () =>
+    return db.transaction("r", [db.profiles, db.settings, db.collection, db.trackPieces, db.layouts], async () =>
       sanitizeSnapshot({
+        profiles: await db.profiles.toArray(),
+        settings: await db.settings.toArray(),
         collection: await db.collection.toArray(),
         trackPieces: await db.trackPieces.toArray(),
         layouts: await db.layouts.toArray(),
@@ -69,7 +113,7 @@ export class PersonalStorage {
     );
   }
 
-  /** The number of records kept. */
+  /** The number of the user's records: the collection, the track pieces, the layouts. */
   async recordCount(): Promise<number> {
     const db = this.#db;
     const counts = await Promise.all([db.collection.count(), db.trackPieces.count(), db.layouts.count()]);
@@ -78,20 +122,26 @@ export class PersonalStorage {
 
   /**
    * Writes an imported snapshot, all or nothing. `merge` keeps the other records, and the snapshot's win on the same
-   * key; `replace` keeps only the snapshot's. Returns the number of records written.
+   * key; `replace` keeps only the snapshot's, in the tables the snapshot has: a file with no layouts leaves them. The
+   * settings the snapshot has replace those kept, in both modes; the others stay. Returns the number of the user's
+   * records written.
    */
-  async restore(snapshot: StorageSnapshot, mode: RestoreMode): Promise<number> {
+  async restore(snapshot: Partial<StorageSnapshot>, mode: RestoreMode): Promise<number> {
     const db = this.#db;
-    const { collection, trackPieces, layouts } = sanitizeSnapshot(snapshot);
-    await db.transaction("rw", [db.collection, db.trackPieces, db.layouts], async () => {
-      if (mode === "replace") await Promise.all([db.collection.clear(), db.trackPieces.clear(), db.layouts.clear()]);
+    const { profiles, settings, collection, trackPieces, layouts } = sanitizeSnapshot(snapshot);
+    const tables = [db.profiles, db.settings, db.collection, db.trackPieces, db.layouts];
+    const replaced = REPLACEABLE.filter((name) => Object.hasOwn(snapshot, name)).map((name) => db[name]);
+    await db.transaction("rw", tables, async () => {
+      if (mode === "replace") await Promise.all(replaced.map((table) => table.clear()));
       await Promise.all([
+        db.profiles.bulkPut(profiles),
+        db.settings.bulkPut(settings),
         db.collection.bulkPut(collection),
         db.trackPieces.bulkPut(trackPieces),
         db.layouts.bulkPut(layouts),
       ]);
     });
-    return recordCount({ collection, trackPieces, layouts });
+    return recordCount({ profiles, settings, collection, trackPieces, layouts });
   }
 
   /** When the user last exported their data, or null if never (or if the browser cleared it). */

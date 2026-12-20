@@ -5,16 +5,17 @@ import {
   type PersonalStorage,
   type RestoreMode,
   recordCount,
+  type SettingRecord,
   type StorageSnapshot,
 } from "#libs/storage";
 import { Store } from "#libs/store";
-import { type ExportData, exportFileName, exportJson } from "#modules/backup/helpers/export-file.ts";
+import { type ExportData, exportFileName, exportJson, type UserRecords } from "#modules/backup/helpers/export-file.ts";
 import type { EventLog } from "#modules/common/api/event-log.ts";
-import type { TuningStore } from "#modules/tuning/api/tuning-store.ts";
+import { RACE_SETTING } from "#modules/race/api/race-controller.ts";
+import { CARS_SETTING, type TuningStore } from "#modules/tuning/api/tuning-store.ts";
+import { profileRecords } from "#modules/tuning/helpers/car-settings.ts";
 
 export type BackupState = {
-  /** Whether what the storage keeps was read: until then, the date of the last export is not known. */
-  loaded: boolean;
   /** Whether the browser may clear the data; null until read. */
   persistence: PersistenceState | null;
   lastExportAt: Date | null;
@@ -22,10 +23,18 @@ export type BackupState = {
   hasData: boolean;
 };
 
+export type BackupOptions = {
+  appVersion: string;
+  /** The browser's persistent storage, `navigator.storage` unless given. */
+  persistence?: Persistence;
+  /** Called once an import is written, for the page to take what it wrote. */
+  imported?: () => Promise<void>;
+};
+
 /**
  * The backup of the user's data: the export of everything to one file, its import, the date of the last export, and
- * the browser's persistent storage, asked for once there is data to keep. If the personal storage cannot be used, the
- * profiles and the cars are still exported and imported.
+ * the browser's persistent storage, asked for once there is data to keep. If the storage cannot be read, the export
+ * still holds the profiles and the cars of the page.
  */
 export class BackupController extends Store<BackupState> {
   readonly #tuning: TuningStore;
@@ -33,6 +42,7 @@ export class BackupController extends Store<BackupState> {
   readonly #log: EventLog;
   readonly #persistence: Persistence;
   readonly #appVersion: string;
+  readonly #imported: () => Promise<void>;
   #records = 0;
   #requested = false;
   /** The read of the storage at start: an export or an import waits for it, so that it cannot undo theirs. */
@@ -42,14 +52,15 @@ export class BackupController extends Store<BackupState> {
     tuning: TuningStore,
     storage: PersonalStorage,
     log: EventLog,
-    { persistence = browserPersistence(), appVersion }: { persistence?: Persistence; appVersion: string },
+    { appVersion, persistence = browserPersistence(), imported = async () => {} }: BackupOptions,
   ) {
-    super({ loaded: false, persistence: null, lastExportAt: null, hasData: tuning.hasData() });
+    super({ persistence: null, lastExportAt: null, hasData: tuning.hasData() });
     this.#tuning = tuning;
     this.#storage = storage;
     this.#log = log;
     this.#persistence = persistence;
     this.#appVersion = appVersion;
+    this.#imported = imported;
   }
 
   /** Reads what the storage keeps, and asks for persistence if there is data. */
@@ -66,10 +77,9 @@ export class BackupController extends Store<BackupState> {
         this.#persistence.state(),
       ]);
       this.#records = records;
-      this.setState({ loaded: true, persistence, lastExportAt, hasData: this.#hasData() });
-    } catch (error) {
-      // No reminder then: the date of the last export cannot be known, and the error says what to do.
-      this.#log.add(`Storage unavailable, only the profiles and cars are exported: ${messageOf(error)}`, "error");
+      this.setState({ persistence, lastExportAt, hasData: this.#hasData() });
+    } catch {
+      // The page logged it when it read the settings.
       return;
     }
     await this.#protect();
@@ -83,21 +93,29 @@ export class BackupController extends Store<BackupState> {
     void this.#protect();
   }
 
-  /** The file of an export of all the user's data. */
+  /**
+   * The file of an export of all the user's data. The profiles and the cars are the page's (what the storage keeps,
+   * as this tab last wrote it); the race's settings and the records are read from the storage.
+   */
   async createExport(now = new Date()): Promise<File> {
     await this.#started;
     const { presets, cars } = this.#tuning.state;
-    let records: StorageSnapshot | null = null;
+    let kept: StorageSnapshot | null = null;
     try {
-      records = await this.#storage.snapshot();
+      kept = await this.#storage.snapshot();
     } catch (error) {
       this.#log.add(`Records not exported, only the profiles and cars: ${messageOf(error)}`, "error");
     }
-    const data: ExportData = { presets, cars: [...cars], records };
+    const data: ExportData = {
+      presets,
+      cars: [...cars],
+      race: kept?.settings.find((setting) => setting.key === RACE_SETTING)?.value,
+      records: kept && { collection: kept.collection, trackPieces: kept.trackPieces, layouts: kept.layouts },
+    };
     return new File([exportJson(data, this.#appVersion, now)], exportFileName(now), { type: "application/json" });
   }
 
-  /** The user saved an export: its date is kept, and the reminder waits again. */
+  /** The user saved an export: its date is kept. */
   async exported(now = new Date()) {
     await this.#started;
     try {
@@ -110,31 +128,21 @@ export class BackupController extends Store<BackupState> {
   }
 
   /**
-   * Imports a parsed file, merged with the data kept or replacing it. A file with no records leaves the records as
-   * they are. What cannot be written is logged, and the rest is imported still.
+   * Imports a parsed file, merged with the data kept or replacing it, all in one transaction: if it fails, nothing
+   * changed. A file with no records, or no race settings, leaves those as they are, even when replacing.
    */
   async importData(data: ExportData, mode: RestoreMode) {
     await this.#started;
-    const failures: string[] = [];
-    if (data.records) {
-      try {
-        await this.#storage.restore(data.records, mode);
-        this.#records = await this.#storage.recordCount();
-      } catch (error) {
-        failures.push(`records not written (${messageOf(error)})`);
-      }
-    }
     try {
-      this.#tuning.importData(data, mode);
+      await this.#storage.restore(snapshotOf(data), mode);
+      this.#records = await this.#storage.recordCount();
+      await this.#imported();
     } catch (error) {
-      failures.push(`profiles and cars not written (${messageOf(error)})`);
+      this.#log.add(`Import failed: ${messageOf(error)}`, "error");
+      return;
     }
     this.setState({ ...this.state, hasData: this.#hasData() });
-    if (failures.length > 0) {
-      this.#log.add(`Import (${mode}) incomplete: ${failures.join(", ")}`, "error");
-    } else {
-      this.#log.add(`Import (${mode}): ${importSummary(data)}`, "ok");
-    }
+    this.#log.add(`Import (${mode}): ${importSummary(data)}`, "ok");
     await this.#protect();
   }
 
@@ -151,10 +159,23 @@ export class BackupController extends Store<BackupState> {
   }
 }
 
-function importSummary({ presets, cars, records }: ExportData): string {
+/** What an import writes: the profiles always, the settings and the records the file has. */
+function snapshotOf({ presets, cars, race, records }: ExportData): Partial<StorageSnapshot> {
+  const settings: SettingRecord[] = [];
+  if (cars) settings.push({ key: CARS_SETTING, value: cars });
+  if (race !== undefined) settings.push({ key: RACE_SETTING, value: race });
+  // Only the three tables, by name: whatever else `records` holds must not replace the profiles or the settings.
+  const kept: Partial<UserRecords> = records
+    ? { collection: records.collection, trackPieces: records.trackPieces, layouts: records.layouts }
+    : {};
+  return { profiles: profileRecords(presets), settings, ...kept };
+}
+
+function importSummary({ presets, cars, race, records }: ExportData): string {
   const parts = [`${Object.keys(presets).length} profile(s)`];
   if (cars) parts.push("the settings of the 6 cars");
-  const count = records ? recordCount(records) : 0;
+  if (race !== undefined) parts.push("the race settings");
+  const count = records ? recordCount({ profiles: [], settings: [], ...records }) : 0;
   if (count > 0) parts.push(`${count} record(s)`);
   return parts.join(", ");
 }

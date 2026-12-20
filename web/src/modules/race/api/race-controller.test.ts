@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Store } from "#libs/store";
 import { EventLog } from "#modules/common/api/event-log.ts";
-import { RaceController, type RaceTimers, type RaceTrack } from "#modules/race/api/race-controller.ts";
+import {
+  RaceController,
+  type RaceSettings,
+  type RaceTimers,
+  type RaceTrack,
+} from "#modules/race/api/race-controller.ts";
 
 /** A track that records what the race asks of it. */
 class FakeTrack extends Store<{ powered: boolean; powerLock: string | null }> implements RaceTrack {
@@ -84,15 +89,23 @@ const TWO_CARS = [true, true, false, false, false, false];
 let track: FakeTrack;
 let timers: FakeTimers;
 let race: RaceController;
+/** The race's settings, as the storage would keep them. */
+let kept: RaceSettings;
+
+/** Settings kept in memory, as the storage would keep them between visits. */
+function keptSettings(): RaceSettings {
+  const settings: RaceSettings = { config: undefined, save: (config) => (settings.config = config) };
+  return settings;
+}
 
 /** The start: a light each second, the 5th at 5 s, then the shortest hold. */
 const toGreen = () => timers.advance(5000 + 500);
 
 beforeEach(() => {
-  localStorage.clear();
   track = new FakeTrack();
   timers = new FakeTimers();
-  race = new RaceController(track, new EventLog(), localStorage, timers);
+  kept = keptSettings();
+  race = new RaceController(track, new EventLog(), kept, timers);
   race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
 });
 
@@ -254,7 +267,17 @@ describe("RaceController", () => {
   it("keeps its setup between visits", () => {
     race.setConfig({ mode: "time", minutes: 8 });
 
-    const again = new RaceController(track, new EventLog(), localStorage, timers);
+    const again = new RaceController(track, new EventLog(), kept, timers);
     expect(again.state.config).toMatchObject({ mode: "time", minutes: 8, laps: 2, cars: TWO_CARS });
+  });
+
+  it("takes the settings of an import, checked, unless a race is on", () => {
+    race.reloadConfig({ mode: "time", minutes: 500 });
+    expect(race.state.config).toMatchObject({ mode: "time", minutes: 120 });
+
+    race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
+    race.start();
+    race.reloadConfig({ mode: "time" });
+    expect(race.state.config.mode).toBe("laps");
   });
 });

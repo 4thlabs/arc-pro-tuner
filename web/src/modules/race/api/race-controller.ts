@@ -69,7 +69,12 @@ const browserTimers: RaceTimers = {
   random: () => Math.random(),
 };
 
-const CONFIG_KEY = "arc-tuner/race/v1";
+/** The key of the race's settings in the storage. */
+export const RACE_SETTING = "race";
+
+/** The race's settings as kept: read before the page starts (unchecked), and written on each change. */
+export type RaceSettings = { config: unknown; save(config: RaceConfig): void };
+
 const LIGHT_MS = 1000;
 /** At the start the lights stay on a random while, so that nobody can guess the green. */
 const START_HOLD_MS = { min: 500, max: 2500 };
@@ -92,7 +97,7 @@ const newCars = (): RaceCar[] => sixOf({ passes: [], finished: false });
 export class RaceController extends Store<RaceState> {
   readonly #track: RaceTrack;
   readonly #log: EventLog;
-  readonly #storage: Storage;
+  readonly #save: (config: RaceConfig) => void;
   readonly #timers: RaceTimers;
   #timer: unknown = null;
   /** The phase that green brings back: racing, or finishing after a yellow flag. */
@@ -113,11 +118,12 @@ export class RaceController extends Store<RaceState> {
   /** The latest pass on the timeline, in ticks, and when it came, on `timers.now()`. */
   #latest: { time: number; at: number } | null = null;
 
-  constructor(track: RaceTrack, log: EventLog, storage: Storage, timers: RaceTimers = browserTimers) {
-    super({ phase: "setup", config: loadConfig(storage), lights: null, greens: 0, cars: newCars(), finishOrder: [] });
+  constructor(track: RaceTrack, log: EventLog, settings: RaceSettings, timers: RaceTimers = browserTimers) {
+    const config = sanitizeConfig(asConfig(settings.config));
+    super({ phase: "setup", config, lights: null, greens: 0, cars: newCars(), finishOrder: [] });
     this.#track = track;
     this.#log = log;
-    this.#storage = storage;
+    this.#save = (next) => settings.save(next);
     this.#timers = timers;
 
     track.onPass(({ carId, time }) => this.#onPass(carId, time));
@@ -140,7 +146,13 @@ export class RaceController extends Store<RaceState> {
     if (this.state.phase !== "setup") return;
     const next = sanitizeConfig({ ...this.state.config, ...config });
     this.#patch({ config: next });
-    this.#storage.setItem(CONFIG_KEY, JSON.stringify(next));
+    this.#save(next);
+  }
+
+  /** Settings an import wrote: taken unless a race is on (it keeps its own; the next visit reads them). */
+  reloadConfig(config: unknown) {
+    if (this.state.phase !== "setup") return;
+    this.#patch({ config: sanitizeConfig(asConfig(config)) });
   }
 
   /** The lights, then green. The cars that do not race get no power. */
@@ -358,10 +370,5 @@ function sanitizeConfig(raw: Partial<Record<keyof RaceConfig, unknown>>): RaceCo
   };
 }
 
-function loadConfig(storage: Storage): RaceConfig {
-  try {
-    return sanitizeConfig(JSON.parse(storage.getItem(CONFIG_KEY) ?? "{}") ?? {});
-  } catch {
-    return sanitizeConfig({});
-  }
-}
+const asConfig = (config: unknown): Partial<Record<keyof RaceConfig, unknown>> =>
+  config && typeof config === "object" ? config : {};

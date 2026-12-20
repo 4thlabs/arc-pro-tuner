@@ -29,15 +29,15 @@ It is online at **https://4thlabs.github.io/arc-pro-tuner/**: a static page, wit
 - loads even offline: the page is kept in cache;
 - keeps the screen on while the powerbase is connected, in a race as in free driving (Chrome, Edge, Android, Safari iOS 16.4+): a ☀ icon in the header shows it.
 
-Profiles, car settings and race settings are kept in the browser, which may clear them (when the device runs out of space, or on Safari after 7 days without a visit, unless the app is on the Home Screen). The app asks the browser to keep them, and reminds you to export when the last export is more than 14 days old, or when the browser may clear them. The protocol is described in [doc/protocol.md](doc/protocol.md).
+Profiles, car settings and race settings are kept in the browser (IndexedDB), which may clear them (when the device runs out of space, or on Safari after 7 days without a visit, unless the app is on the Home Screen). The app asks the browser to keep them; export them to back them up. The protocol is described in [doc/protocol.md](doc/protocol.md).
 
 ## Structure
 
 ```
 web/                    the page: React, TanStack Router, Vite
   src/libs/powerbase/   the BLE protocol, the curves, the lap timer and the Web Bluetooth connection (pure TS, tested)
-  src/libs/storage/     the personal records in IndexedDB (Dexie), and the browser's persistent storage
-  src/modules/          common, track (connection, power, pace car, laps), tuning (settings and profiles), race (race), debug (trace), screen (screen on), backup (export, import, reminder)
+  src/libs/storage/     the profiles, settings and records in IndexedDB (Dexie), and the browser's persistent storage
+  src/modules/          common, track (connection, power, pace car, laps), tuning (settings and profiles), race (race), debug (trace), screen (screen on), backup (export, import)
   src/routes/           one page per file; _app/route.tsx is the frame
   src/service-worker/   the service worker that keeps the page in cache, and the Vite plugin that writes the build files into it
   public/               the manifest and the icons of the installed app

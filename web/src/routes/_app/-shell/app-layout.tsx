@@ -1,6 +1,5 @@
 import { Link, Outlet } from "@tanstack/react-router";
 import { APP_VERSION } from "#app-version.ts";
-import { BackupReminder } from "#modules/backup/components/backup-reminder.tsx";
 import { LogPanel } from "#modules/common/components/log-panel.tsx";
 import { TraceBadge } from "#modules/debug/components/trace-badge.tsx";
 import { ScreenOnBadge } from "#modules/screen/components/screen-on-badge.tsx";
@@ -29,7 +28,6 @@ export function AppLayout() {
         <PowerToggle />
       </header>
       <UnsupportedBanner />
-      <BackupReminder />
       <Outlet />
       <LogPanel />
       <footer>v{APP_VERSION}</footer>
