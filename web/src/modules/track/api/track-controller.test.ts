@@ -93,7 +93,8 @@ describe("TrackController", () => {
     expect(track.state.pace).toEqual([false, false, false, false, false, false]);
   });
 
-  it("counts laps from the passes", () => {
+  it("counts laps from the passes", async () => {
+    await track.setPower(true);
     powerbase.pass(3, 1000);
     powerbase.pass(3, 1650);
     powerbase.pass(3, 2290);
@@ -140,6 +141,21 @@ describe("TrackController", () => {
 
     expect(track.state.powered).toBe(false);
     expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([3, 0, 0]);
+  });
+
+  it("counts no lap with the power off, nor across a change of the power", async () => {
+    await track.setPower(true);
+    powerbase.pass(3, 1000);
+    powerbase.pass(3, 1650);
+    await track.setPower(false);
+    // Pushed over the line by hand, the powerbase clock running on.
+    powerbase.pass(3, 9000);
+    powerbase.pass(3, 9700);
+    await track.setPower(true);
+    powerbase.pass(3, 20000);
+    powerbase.pass(3, 20640);
+
+    expect(track.state.laps[2]).toEqual([650, 640]);
   });
 
   it("tells each pass on the line, with its time", () => {

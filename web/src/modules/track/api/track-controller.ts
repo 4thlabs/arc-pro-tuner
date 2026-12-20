@@ -195,8 +195,12 @@ export class TrackController extends Store<TrackSnapshot> {
     this.#pendingThrottle = state;
   }
 
+  // With the power off, the powerbase clock runs on, as the page stays in the racing state: a car pushed or coasting over
+  // the line makes no lap, and no lap spans a change of the power. The race still gets every pass: it tells those of its
+  // yellow flags from the others.
   #onPass(carId: number, finish: [number, number]) {
     const timer = this.#timers[carId - 1];
+    if (!this.state.powered) timer?.restart();
     const pass = timer?.pass(finish);
     if (!timer || !pass) return;
     this.#patch({ laps: this.state.laps.map((laps, i) => (i === carId - 1 ? timer.laps : laps)) });
@@ -213,6 +217,9 @@ export class TrackController extends Store<TrackSnapshot> {
   }
 
   #patch(patch: Partial<TrackSnapshot>) {
+    if (patch.powered !== undefined && patch.powered !== this.state.powered) {
+      for (const timer of this.#timers) timer.restart();
+    }
     this.setState({ ...this.state, ...patch });
   }
 }

@@ -29,4 +29,14 @@ describe("LapTimer", () => {
     expect(timer.pass([800, 0])).toEqual({ time: 800, lane: 1, lap: null });
     expect(timer.laps).toEqual([]);
   });
+
+  it("still knows the last pass after a restart, which Slot tells again", () => {
+    const timer = new LapTimer();
+    timer.pass([100, 0]);
+    timer.restart();
+
+    expect(timer.pass([100, 0])).toBeNull();
+    expect(timer.pass([800, 0])).toEqual({ time: 800, lane: 1, lap: null });
+    expect(timer.pass([1450, 0])).toEqual({ time: 1450, lane: 1, lap: 650 });
+  });
 });
