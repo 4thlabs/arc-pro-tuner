@@ -25,6 +25,17 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
+      # A release tag is the version of package.json: else nothing is published, neither the page nor the image.
+      - name: Check the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="v$(node -p 'require("./package.json").version')"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag $GITHUB_REF_NAME is not the version of package.json, $version"
+            exit 1
+          fi
+        working-directory: web
+
       - name: Install dependencies
         run: npm ci
         working-directory: web
@@ -63,15 +74,6 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: Check the version
-        run: |
-          version="v$(node -p 'require("./package.json").version')"
-          if [ "$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::the tag $GITHUB_REF_NAME is not the version of package.json, $version"
-            exit 1
-          fi
-        working-directory: web
-
       - name: Install dependencies
         run: npm ci
         working-directory: web
@@ -93,8 +95,8 @@ jobs:
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
-  # The debug server's image: built for every pull request, pushed from main (`latest`) and from a release tag (its
-  # version). The page is built once, on the runner's platform, and the image of each platform only copies it beside
+  # The debug server's image: built for every pull request or run by hand, pushed from main (`latest`) and from a
+  # release tag (its version) only. The page is built once, on the runner's platform, and the image of each platform only copies it beside
   # the server: no emulation.
   image:
     name: Image
@@ -109,7 +111,7 @@ jobs:
       - uses: docker/setup-buildx-action@v3
 
       - uses: docker/login-action@v3
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -129,7 +131,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
+          push: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

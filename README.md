@@ -110,7 +110,14 @@ l'app fermées.
 ## Publier une version
 
 La page de GitHub Pages n'est publiée qu'à une version : un tag `v<version>`, qui doit être la `version` de
-`web/package.json` (la CI le vérifie). Le numéro s'affiche en bas de la page.
+`web/package.json` (la CI le vérifie, et ne publie ni la page ni l'image sinon). Le numéro s'affiche en bas de la page.
+
+Une fois pour toutes, l'environnement `github-pages` doit accepter les tags `v*` (Settings → Environments →
+github-pages → Deployment branches and tags), sans quoi GitHub refuse le déploiement d'un tag :
+
+```bash
+gh api -X POST repos/4thlabs/arc-pro-tuner/environments/github-pages/deployment-branch-policies -f name='v*' -f type=tag
+```
 
 1. Changer la version dans une PR : `npm version 0.6.0 --no-git-tag-version` dans `web/`, puis merger.
 2. Sur `main` à jour, créer la release :
