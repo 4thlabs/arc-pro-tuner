@@ -49,11 +49,21 @@ beforeEach(async () => {
 });
 
 describe("TrackController", () => {
-  it("sends the ghost bit and the pace speed for a pace car", () => {
+  it("sends the ghost bit and the pace speed for a pace car", async () => {
     track.setCars(Array.from({ length: 6 }, () => ({ power: 100, brake: 0, paceSpeed: 30 })));
+    await track.setPower(true);
     track.setPace(2, true);
 
-    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([0, 63, 0x80 | 19]);
+    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([3, 63, 0x80 | 19]);
+  });
+
+  it("gives every car a power of 0 and no pace car when the power is off", async () => {
+    track.setCars(Array.from({ length: 6 }, () => ({ power: 100, brake: 0, paceSpeed: 30 })));
+    await track.setPower(true);
+    track.setPace(2, true);
+    await track.setPower(false);
+
+    expect(powerbase.commands.at(-1)?.slice(0, 7)).toEqual([0, 0, 0, 0, 0, 0, 0]);
   });
 
   it("sends the Command only when the power, the brake or the pace speed changed", () => {
@@ -91,8 +101,9 @@ describe("TrackController", () => {
     expect(track.state.laps[2]).toEqual([]);
   });
 
-  it("gives no power and no pace car to the cars left out", () => {
+  it("gives no power and no pace car to the cars left out", async () => {
     track.setCars(Array.from({ length: 6 }, () => ({ power: 100, brake: 0, paceSpeed: 30 })));
+    await track.setPower(true);
     track.setPace(2, true);
     track.setEnabled([true, false, true, true, true, true]);
 
@@ -126,7 +137,7 @@ describe("TrackController", () => {
     await track.connect();
 
     expect(track.state.powered).toBe(false);
-    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([0, 63, 0]);
+    expect(powerbase.commands.at(-1)?.slice(0, 3)).toEqual([0, 0, 0]);
   });
 
   it("tells each pass on the line, with its time", () => {
