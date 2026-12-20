@@ -13,8 +13,14 @@ type OfflineCacheOptions = {
   timeout?: number;
 };
 
-/** The names of the caches of every version start with it: an older one is deleted once a newer version runs. */
+/**
+ * The names of the caches start with it, then the page's folder and a `#`, then the version: the caches of another
+ * folder of the origin, another deployment, are never touched.
+ */
 const PREFIX = "arc-page-";
+
+/** The names of the caches of the builds before the folder was in them, all of them served from `/`. */
+const LEGACY = /^arc-page-[^/#]+$/;
 
 /** The page every navigation gets, under the page's folder: the router reads the path. */
 const INDEX = "index.html";
@@ -46,7 +52,16 @@ export class OfflineCache {
 
   /** The name of the cache of this build. */
   get name(): string {
-    return PREFIX + this.#build.version;
+    return `${PREFIX}${this.#build.base}#${this.#build.version}`;
+  }
+
+  /** The caches of the other versions of this deployment, those of the same folder. */
+  async #others(): Promise<string[]> {
+    const own = `${PREFIX}${this.#build.base}#`;
+    const legacy = this.#build.base === "/";
+    return (await this.#caches.keys()).filter(
+      (name) => name !== this.name && (name.startsWith(own) || (legacy && LEGACY.test(name))),
+    );
   }
 
   /**
@@ -65,7 +80,7 @@ export class OfflineCache {
    */
   async activate() {
     const installed = await this.#installed(this.name);
-    const names = (await this.#caches.keys()).filter((name) => name.startsWith(PREFIX) && name !== this.name);
+    const names = await this.#others();
     const older = await Promise.all(
       names.map(async (name) => {
         const other = await this.#installed(name);
@@ -126,8 +141,7 @@ export class OfflineCache {
   async #file(request: Request): Promise<Response> {
     const own = await this.#caches.match(request, { cacheName: this.name });
     if (own) return own;
-    const others = (await this.#caches.keys()).filter((name) => name.startsWith(PREFIX) && name !== this.name);
-    for (const cacheName of others) {
+    for (const cacheName of await this.#others()) {
       const kept = await this.#caches.match(request, { cacheName });
       if (kept) return kept;
     }
