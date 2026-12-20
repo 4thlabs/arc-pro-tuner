@@ -18,7 +18,8 @@ async fn spawn(dir: &std::path::Path, trace: Option<&std::path::Path>) -> String
 #[tokio::test]
 async fn the_trace_is_appended_to_its_file() {
     let dir = tempfile::tempdir().unwrap();
-    let trace = dir.path().join("trace.log");
+    // In a folder that does not exist yet, as `data/` on a fresh checkout.
+    let trace = dir.path().join("data/trace.log");
     let url = spawn(dir.path(), Some(&trace)).await;
     let client = reqwest::Client::new();
 

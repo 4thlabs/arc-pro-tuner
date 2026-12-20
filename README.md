@@ -67,6 +67,9 @@ journal et les phases de la course.
 3. Un badge « Trace » apparaît dans l'en-tête. Quand quelque chose cloche sur la piste, appuyer sur **M** (ou sur le
    badge) : un marqueur est posé dans la trace à ce moment-là.
 
+La route de trace n'a pas d'authentification : n'active `ARC_TRACE_FILE` que pour déboguer, sur un réseau de confiance.
+Le serveur arrête d'écrire quand le fichier atteint 64 Mo.
+
 Chaque ligne commence par le temps en secondes depuis le chargement de la page, puis `tx` (envoyé) ou `rx` (reçu), la
 caractéristique et les octets en hexadécimal.
 

@@ -38,6 +38,8 @@ export class TraceRecorder extends Store<{ status: TraceStatus }> {
   #start = 0;
   #lines: string[] = [];
   #stops: (() => void)[] = [];
+  /** The part being sent: the next waits for it, so that the parts reach the file in their order. */
+  #sending: Promise<void> | null = null;
 
   constructor(powerbase: Powerbase, log: EventLog, race: TraceRace, { send = postTrace, now }: TraceOptions = {}) {
     super({ status: "off" });
@@ -83,17 +85,21 @@ export class TraceRecorder extends Store<{ status: TraceStatus }> {
     this.#log.add("Marqueur posé dans la trace", "ok");
   }
 
-  /** Sends the lines gathered since the last time. */
-  async flush() {
-    if (this.state.status !== "on" || this.#lines.length === 0) return;
+  /** Sends the lines gathered since the last time, once the part before is sent. */
+  flush(): Promise<void> {
+    if (this.#sending) return this.#sending;
+    if (this.state.status !== "on" || this.#lines.length === 0) return Promise.resolve();
     const body = `${this.#lines.join("\n")}\n`;
     this.#lines = [];
-    try {
-      const response = await this.#send(body);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    } catch (error) {
-      this.#fail(error);
-    }
+    this.#sending = this.#send(body)
+      .then((response) => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      })
+      .catch((error: unknown) => this.#fail(error))
+      .finally(() => {
+        this.#sending = null;
+      });
+    return this.#sending;
   }
 
   #fail(error: unknown) {

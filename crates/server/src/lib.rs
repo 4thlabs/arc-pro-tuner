@@ -62,9 +62,21 @@ pub fn router(app: App) -> axum::Router {
     }
 }
 
-/// Appends the lines the page sent to the trace file.
+/// The most a trace file grows to: past it, the server takes no more, so that the route cannot fill the disk.
+const TRACE_MAX_BYTES: u64 = 64 << 20;
+
+/// Appends the lines the page sent to the trace file, its folder created if need be.
 async fn append_trace(path: Arc<PathBuf>, body: String) -> StatusCode {
+    let size = tokio::fs::metadata(path.as_path())
+        .await
+        .map_or(0, |meta| meta.len());
+    if size + body.len() as u64 > TRACE_MAX_BYTES {
+        return StatusCode::INSUFFICIENT_STORAGE;
+    }
     let written = async {
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            tokio::fs::create_dir_all(dir).await?;
+        }
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)

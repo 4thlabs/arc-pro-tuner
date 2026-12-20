@@ -79,6 +79,37 @@ describe("TraceRecorder", () => {
     ]);
   });
 
+  it("sends one part at a time, in order, however slow the server", async () => {
+    const powerbase = new FakePowerbase();
+    const sent: string[] = [];
+    const answers: (() => void)[] = [];
+    const trace = new TraceRecorder(powerbase, new EventLog(), new FakeRace(), {
+      send: (body) => {
+        sent.push(body);
+        return new Promise((resolve) => answers.push(() => resolve(new Response(null, { status: 204 }))));
+      },
+      now: () => 0,
+    });
+    const packet = (n: number) => powerbase.emit("raw", { dir: "rx", name: "Slot", bytes: new Uint8Array([n]) });
+
+    trace.start();
+    packet(1);
+    const first = trace.flush();
+    packet(2);
+    void trace.flush();
+    expect(sent).toHaveLength(1);
+
+    answers[0]?.();
+    await first;
+    const second = trace.flush();
+    answers[1]?.();
+    await second;
+
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toContain("rx Slot          02");
+    expect(sent[0]).not.toContain("02");
+  });
+
   it("stops, and says so, when the server keeps no trace", async () => {
     const { powerbase, log, sent, trace } = setup(404);
     trace.start();
