@@ -86,9 +86,19 @@ export class OfflineCache {
     return network;
   }
 
-  /** A file: from the cache of the build when it holds it, from the server otherwise. */
+  /**
+   * A file: from the cache of the build when it holds it, else from that of another version, else from the server. A
+   * newer version installs its cache while the pages of this one stay open: a page the server sent since, of the newer
+   * version, finds its files there when the server is gone.
+   */
   async #file(request: Request): Promise<Response> {
-    const kept = await this.#caches.match(request, { cacheName: this.name });
-    return kept ?? this.#fetch(request);
+    const own = await this.#caches.match(request, { cacheName: this.name });
+    if (own) return own;
+    const others = (await this.#caches.keys()).filter((name) => name.startsWith(PREFIX) && name !== this.name);
+    for (const cacheName of others) {
+      const kept = await this.#caches.match(request, { cacheName });
+      if (kept) return kept;
+    }
+    return this.#fetch(request);
   }
 }

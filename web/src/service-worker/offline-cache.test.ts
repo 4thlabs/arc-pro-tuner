@@ -143,6 +143,17 @@ describe("OfflineCache", () => {
     expect(await text(cache.respond(new Request(`${ORIGIN}/assets/new-def2.js`)))).toBe("/assets/new-def2.js v1");
   });
 
+  it("serves a file of a newer version from its cache, installed while this one runs", async () => {
+    const { caches, cache, server } = setup();
+    await cache.install();
+    const newer = await caches.open("arc-page-2");
+    newer.files.set("/assets/course-new2.js", "course v2");
+    server("down");
+
+    expect(await text(cache.respond(new Request(`${ORIGIN}/assets/course-new2.js`)))).toBe("course v2");
+    expect(await text(cache.respond(new Request(`${ORIGIN}/assets/index-abc1.js`)))).toBe("/assets/index-abc1.js v1");
+  });
+
   it("leaves the api, other methods and other origins to the browser", () => {
     const { cache } = setup();
     expect(cache.respond(new Request(`${ORIGIN}/api/profiles`))).toBeNull();

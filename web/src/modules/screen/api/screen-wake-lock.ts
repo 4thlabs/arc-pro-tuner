@@ -36,6 +36,8 @@ export class ScreenWakeLock extends Store<ScreenWakeLockSnapshot> {
   #requesting = false;
   /** The lock was refused while it was wanted: asked again only once it is no longer wanted, then wanted again. */
   #refused = false;
+  /** Counts the times the lock stopped being wanted: a refusal from before such a time is not kept. */
+  #unwanted = 0;
 
   constructor(
     connection: Connection,
@@ -67,7 +69,10 @@ export class ScreenWakeLock extends Store<ScreenWakeLockSnapshot> {
    */
   #sync() {
     const wanted = this.#wanted;
-    if (!wanted) this.#refused = false;
+    if (!wanted) {
+      this.#refused = false;
+      this.#unwanted++;
+    }
     if (wanted && !this.#sentinel && !this.#refused) void this.#request();
     if (!wanted && this.#sentinel) this.#release();
   }
@@ -75,6 +80,7 @@ export class ScreenWakeLock extends Store<ScreenWakeLockSnapshot> {
   async #request() {
     if (this.#requesting || !this.#wakeLock) return;
     this.#requesting = true;
+    const unwanted = this.#unwanted;
     try {
       const sentinel = await this.#wakeLock.request("screen");
       // Let go by the browser, when the page is hidden: taken again when it shows.
@@ -87,15 +93,15 @@ export class ScreenWakeLock extends Store<ScreenWakeLockSnapshot> {
       this.#sentinel = sentinel;
       this.setState({ held: true });
     } catch (error) {
-      // Refused, as when the battery saver is on, or the page was hidden meanwhile: asked again once the page shows
-      // again, or at the next connection.
-      this.#refused = true;
+      // Refused, as when the battery saver is on: asked again once the page shows again, or at the next connection. A
+      // refusal of a request the page was hidden or disconnected during is not kept: the next sync asks again.
+      if (unwanted === this.#unwanted) this.#refused = true;
       this.#log.add(`Écran allumé refusé : ${error instanceof Error ? error.message : String(error)}`, "error");
     } finally {
       this.#requesting = false;
     }
     // The connection or the page changed while the browser answered.
-    if (!this.#wanted && this.#sentinel) this.#release();
+    this.#sync();
   }
 
   #release() {

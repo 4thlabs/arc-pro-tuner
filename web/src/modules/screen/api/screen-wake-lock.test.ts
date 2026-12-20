@@ -147,6 +147,26 @@ describe("ScreenWakeLock", () => {
     expect(screen.state.held).toBe(true);
   });
 
+  it("does not keep a refusal answered after the page was hidden meanwhile", async () => {
+    const { track, wakeLock, document, screen } = setup();
+    let refuse: (error: Error) => void = () => {};
+    wakeLock.request = (_type: "screen") =>
+      new Promise<WakeLockSentinel>((_, reject) => {
+        refuse = reject;
+      });
+    track.set("connected");
+    document.show(false);
+    document.show(true);
+    // The browser refuses the request of before the page was hidden, once the page shows again.
+    const granting = new FakeWakeLock();
+    wakeLock.request = (type) => granting.request(type);
+    refuse(new Error("page hidden"));
+    await settle();
+
+    expect(granting.held).toBe(1);
+    expect(screen.state.held).toBe(true);
+  });
+
   it("does nothing where the browser has no Screen Wake Lock", async () => {
     const track = new FakeTrack();
     const screen = new ScreenWakeLock(track, new EventLog(), {
