@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { useDraft } from "#modules/common/hooks/use-draft.ts";
 
 type SliderRowProps = {
   label: ReactNode;
@@ -9,8 +10,9 @@ type SliderRowProps = {
   title?: string;
 };
 
-/** A label, a slider and its value. */
+/** A label, a slider and its value: the value moved shows while the storage writes it. */
 export function SliderRow({ label, value, limits, format = String, onChange, title }: SliderRowProps) {
+  const draft = useDraft(value);
   return (
     <div className="row">
       {typeof label === "string" ? <label>{label}</label> : label}
@@ -19,11 +21,16 @@ export function SliderRow({ label, value, limits, format = String, onChange, tit
         min={limits.min}
         max={limits.max}
         step={limits.step}
-        value={value}
+        value={draft.shown}
         title={title}
-        onChange={(event) => onChange(Number(event.target.value))}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          draft.edit(next);
+          onChange(next);
+        }}
+        onBlur={draft.done}
       />
-      <output>{format(value)}</output>
+      <output>{format(draft.shown)}</output>
     </div>
   );
 }

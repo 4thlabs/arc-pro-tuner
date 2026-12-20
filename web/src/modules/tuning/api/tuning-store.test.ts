@@ -1,33 +1,34 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProfile } from "#libs/powerbase";
-import { PersonalStorage } from "#libs/storage";
+import { type Persistence, PersonalStorage } from "#libs/storage";
 import { EventLog } from "#modules/common/api/event-log.ts";
 import { CARS_SETTING, TuningStore } from "#modules/tuning/api/tuning-store.ts";
 
-const opened: PersonalStorage[] = [];
+const closing: { close(): void }[] = [];
 afterEach(() => {
-  for (const storage of opened.splice(0)) storage.close();
+  for (const opened of closing.splice(0)) opened.close();
 });
 
-/** A storage on an IndexedDB of its own, empty. */
-function openStorage() {
-  const storage = new PersonalStorage({ indexedDB: new IDBFactory(), IDBKeyRange });
-  opened.push(storage);
+const unsupported: Persistence = { state: async () => "unsupported", request: async () => "unsupported" };
+
+/** A storage on an IndexedDB of its own, empty, unless it shares `indexedDB` with another (another tab). */
+function openStorage(indexedDB = new IDBFactory()) {
+  const storage = new PersonalStorage({ indexedDB, IDBKeyRange, persistence: unsupported });
+  closing.push(storage);
   return storage;
 }
 
-/** A tuning store as the page creates it: what the storage keeps, read first. */
+/** A tuning store as the page creates it, once it shows what the storage keeps. */
 async function loadTuning(storage: PersonalStorage, log = new EventLog()) {
-  const [profiles, cars] = await Promise.all([storage.profiles(), storage.setting(CARS_SETTING)]);
-  return new TuningStore({ profiles, cars }, storage, log);
+  const tuning = new TuningStore(storage, log);
+  closing.push(tuning);
+  await tuning.ready;
+  return tuning;
 }
 
-/** Waits for the writes in the background to reach the storage. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-
 describe("TuningStore", () => {
-  it("starts from the settings and profiles it was given", async () => {
+  it("shows what the storage keeps", async () => {
     const storage = openStorage();
     const cars = Array.from({ length: 6 }, (_, i) => ({ power: 50 + i, brake: 10, preset: "soft" }));
     await storage.putSetting(CARS_SETTING, cars);
@@ -41,60 +42,79 @@ describe("TuningStore", () => {
 
   it("builds the curve again and marks it custom when a setting moves", async () => {
     const tuning = await loadTuning(openStorage());
-    tuning.setCurve(1, "max", 50);
 
-    const car = tuning.state.cars[0];
-    expect(car?.preset).toBe("custom");
-    expect(car?.values).toEqual(buildProfile({ deadzone: 0, start: 0, max: 50, curve: 1 }));
+    await tuning.setCurve(1, "max", 50);
+
+    await vi.waitFor(() => expect(tuning.state.cars[0]?.preset).toBe("custom"));
+    expect(tuning.state.cars[0]?.values).toEqual(buildProfile({ deadzone: 0, start: 0, max: 50, curve: 1 }));
   });
 
   it("keeps the curve of a deleted profile on the cars that used it, as custom", async () => {
-    const tuning = await loadTuning(openStorage());
-    tuning.setCurve(1, "curve", 2);
-    tuning.savePreset(1, "Evening");
-    tuning.applyPreset(2, "user:Evening");
+    const storage = openStorage();
+    const tuning = await loadTuning(storage);
+    await tuning.setCurve(1, "curve", 2);
+    await tuning.savePreset(1, "Evening");
+    await tuning.applyPreset(2, "user:Evening");
+    await vi.waitFor(() => expect(tuning.state.cars[1]).toMatchObject({ curve: 2, preset: "user:Evening" }));
 
-    expect(tuning.state.cars[1]?.curve).toBe(2);
+    await tuning.deletePreset("Evening");
 
-    tuning.deletePreset("Evening");
-
+    await vi.waitFor(() => expect(tuning.state.presets).toEqual({}));
     expect(tuning.state.cars.map((car) => car.preset).slice(0, 2)).toEqual(["custom", "custom"]);
     expect(tuning.state.cars[1]?.curve).toBe(2);
+    const kept = (await storage.setting(CARS_SETTING)) as { preset: string }[]; // the cars this store wrote
+    expect(kept.slice(0, 2).map((car) => car.preset)).toEqual(["custom", "custom"]);
   });
 
   it("says when saving would replace another curve", async () => {
     const tuning = await loadTuning(openStorage());
-    tuning.savePreset(1, "A");
+    await tuning.savePreset(1, "A");
+    await vi.waitFor(() => expect(tuning.state.presets.A).toBeDefined());
 
     expect(tuning.wouldReplace("A", 2)).toBe(false);
-    tuning.setCurve(2, "max", 40);
-    expect(tuning.wouldReplace("A", 2)).toBe(true);
+    await tuning.setCurve(2, "max", 40);
+    await vi.waitFor(() => expect(tuning.wouldReplace("A", 2)).toBe(true));
   });
 
-  it("keeps the cars and the profiles in storage", async () => {
-    const storage = openStorage();
+  it("shows what another tab or an import changes", async () => {
+    const indexedDB = new IDBFactory();
+    const tuning = await loadTuning(openStorage(indexedDB));
+    const other = await loadTuning(openStorage(indexedDB));
+
+    await other.savePreset(1, "Rain");
+    await other.setDrive(2, "power", 40);
+    await vi.waitFor(() => expect(Object.keys(tuning.state.presets)).toEqual(["Rain"]));
+    await vi.waitFor(() => expect(tuning.state.cars[1]?.power).toBe(40));
+
+    await openStorage(indexedDB).restore({ profiles: [{ name: "Wet" }] }, "replace");
+    await vi.waitFor(() => expect(Object.keys(tuning.state.presets)).toEqual(["Wet"]));
+    expect(tuning.state.cars[0]?.preset).toBe("custom");
+  });
+
+  it("changes what the storage keeps, not what it shows: another tab's change stays", async () => {
+    const indexedDB = new IDBFactory();
+    const storage = openStorage(indexedDB);
     const tuning = await loadTuning(storage);
-    tuning.setDrive(3, "paceSpeed", 45);
-    tuning.savePreset(3, "Slow");
-    await settle();
 
-    const reloaded = await loadTuning(storage);
-    expect(reloaded.state.cars[2]).toMatchObject({ paceSpeed: 45, preset: "user:Slow" });
-    expect(Object.keys(reloaded.state.presets)).toEqual(["Slow"]);
+    const other = await loadTuning(openStorage(indexedDB));
+
+    // Another tab changes car 2, and this tab car 1, before either shows the other's change.
+    await Promise.all([other.setDrive(2, "power", 40), tuning.setDrive(1, "power", 60)]);
+
+    const kept = (await storage.setting(CARS_SETTING)) as { power: number }[]; // the cars both stores wrote
+    expect(kept.slice(0, 2).map((car) => car.power)).toEqual([60, 40]);
   });
 
-  it("logs, once, the writes the storage refuses", async () => {
+  it("shows nothing of a change it could not write, and logs the first error only", async () => {
     const storage = openStorage();
     const log = new EventLog();
     const tuning = await loadTuning(storage, log);
     storage.close();
 
-    tuning.setDrive(1, "power", 80);
-    tuning.setDrive(1, "power", 81);
-    await settle();
+    await tuning.setDrive(1, "power", 80);
+    await tuning.setDrive(1, "power", 81);
 
     expect(log.state.filter((entry) => entry.level === "error")).toHaveLength(1);
-    expect(tuning.state.cars[0]?.power).toBe(81);
+    expect(tuning.state.cars[0]?.power).toBe(100);
   });
-
 });

@@ -13,16 +13,21 @@ type CurveCanvasProps = {
   color: string;
   /** The live trigger notch, or null without a controller. */
   trigger: number | null;
-  /** A curve drawn with a finger or the mouse, once the pointer is up. */
-  onDraw: (values: number[]) => void;
+  /** A curve drawn with a finger or the mouse, once the pointer is up: settles once written (or not). */
+  onDraw: (values: number[]) => Promise<void>;
 };
+
+/** How long a drawn curve stays shown after it is written: the storage's change comes back within it. */
+const SHOWN_BACK_MS = 100;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
 /** The throttle curve: trigger notch to output. It can be drawn on. */
 export function CurveCanvas({ values, power, color, trigger, onDraw }: CurveCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // The curve being drawn, then kept while the storage writes it and gives it back: the old one must not flash.
   const [draft, setDraft] = useState<number[] | null>(null);
+  const drawing = useRef(false);
   const last = useRef<{ i: number; v: number } | null>(null);
   const shown = draft ?? values;
 
@@ -62,6 +67,7 @@ export function CurveCanvas({ values, power, color, trigger, onDraw }: CurveCanv
       height={HEIGHT}
       onPointerDown={(event) => {
         event.currentTarget.setPointerCapture(event.pointerId);
+        drawing.current = true;
         last.current = null;
         paint(event, values);
       }}
@@ -69,9 +75,15 @@ export function CurveCanvas({ values, power, color, trigger, onDraw }: CurveCanv
         if (draft && event.currentTarget.hasPointerCapture(event.pointerId)) paint(event, draft);
       }}
       onPointerUp={() => {
+        drawing.current = false;
         last.current = null;
-        if (draft) onDraw(draft);
-        setDraft(null);
+        if (!draft) return;
+        // Once written, the storage gives it back within a few ms; if it could not be, the kept curve shows again.
+        void onDraw(draft).finally(() =>
+          setTimeout(() => {
+            if (!drawing.current) setDraft(null);
+          }, SHOWN_BACK_MS),
+        );
       }}
     />
   );

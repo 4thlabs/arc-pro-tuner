@@ -4,6 +4,7 @@ export {
   PersonalStorage,
   type PersonalStorageOptions,
   type RestoreMode,
+  type StorageWriter,
 } from "./personal-storage.ts";
 export {
   type CollectionCar,

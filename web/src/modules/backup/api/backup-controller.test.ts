@@ -1,5 +1,5 @@
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptySnapshot, type Persistence, PersonalStorage } from "#libs/storage";
 import { BackupController } from "#modules/backup/api/backup-controller.ts";
 import { type ExportData, parseExport } from "#modules/backup/helpers/export-file.ts";
@@ -9,9 +9,9 @@ import { CARS_SETTING, TuningStore } from "#modules/tuning/api/tuning-store.ts";
 import { sanitizeProfile } from "#modules/tuning/helpers/car-settings.ts";
 import { PRESETS } from "#modules/tuning/helpers/presets.ts";
 
-const opened: PersonalStorage[] = [];
+const closing: { close(): void }[] = [];
 afterEach(() => {
-  for (const storage of opened.splice(0)) storage.close();
+  for (const opened of closing.splice(0)) opened.close();
 });
 
 const unsupported: Persistence = { state: async () => "unsupported", request: async () => "unsupported" };
@@ -25,27 +25,18 @@ function openStorage(broken = false) {
   } as unknown as IDBFactory; // the one method Dexie calls to open
   const indexedDB = broken ? unavailable : new IDBFactory();
   const storage = new PersonalStorage({ indexedDB, IDBKeyRange, persistence: unsupported });
-  opened.push(storage);
+  closing.push(storage);
   return storage;
 }
 
-/** The backup as the page creates it, with the tuning read from the storage, and a count of the page's reloads. */
+/** The backup as the page creates it, and the tuning that writes the profiles and cars it exports. */
 async function createBackup(storage = openStorage()) {
   const log = new EventLog();
-  // A storage that cannot be opened reads nothing, as the page then starts.
-  const [profiles, cars] = await Promise.all([storage.profiles(), storage.setting(CARS_SETTING)]).catch(() => [
-    [],
-    undefined,
-  ]);
-  const tuning = new TuningStore({ profiles: profiles ?? [], cars }, storage, log);
-  const reloads = { count: 0 };
-  const backup = new BackupController(tuning, storage, log, {
-    appVersion: "test",
-    reload: () => {
-      reloads.count += 1;
-    },
-  });
-  return { tuning, log, storage, backup, reloads };
+  const tuning = new TuningStore(storage, log);
+  closing.push(tuning);
+  await tuning.ready;
+  const backup = new BackupController(storage, log, { appVersion: "test" });
+  return { tuning, log, storage, backup };
 }
 
 const exportOf = async (backup: BackupController) => parseExport(await (await backup.createExport()).text());
@@ -62,8 +53,8 @@ const file = (data: Partial<ExportData>): ExportData => ({
 describe("BackupController", () => {
   it("exports the user's profiles only, never the built-in ones", async () => {
     const { tuning, backup } = await createBackup();
-    tuning.applyPreset(1, "soft");
-    tuning.savePreset(2, "Rain");
+    await tuning.applyPreset(1, "soft");
+    await tuning.savePreset(2, "Rain");
 
     const exported = await exportOf(backup);
 
@@ -85,16 +76,10 @@ describe("BackupController", () => {
     expect(Object.keys(exported.presets)).toEqual(["Dry"]);
   });
 
-  it("still exports the profiles and cars of the page when the storage cannot be opened", async () => {
-    const { tuning, backup } = await createBackup(openStorage(true));
-    tuning.savePreset(1, "Dry");
-    tuning.setDrive(2, "power", 40);
+  it("exports nothing when the storage cannot be read: it is the only copy", async () => {
+    const { backup } = await createBackup(openStorage(true));
 
-    const exported = await exportOf(backup);
-
-    expect(Object.keys(exported.presets)).toEqual(["Dry"]);
-    expect(exported.cars?.[1]?.power).toBe(40);
-    expect(exported.records).toBeNull();
+    await expect(backup.createExport()).rejects.toThrow();
   });
 
   it("keeps the date of an export", async () => {
@@ -106,8 +91,8 @@ describe("BackupController", () => {
     expect(await storage.lastExportAt()).toEqual(date);
   });
 
-  it("imports profiles, cars and records together, then loads the page again", async () => {
-    const { storage, log, backup, reloads } = await createBackup();
+  it("imports profiles, cars and records together, which the page then shows", async () => {
+    const { storage, tuning, log, backup } = await createBackup();
     const car = { ...profile, power: 40, brake: 0, paceSpeed: 30, preset: "user:Rain" };
     const cars = Array.from({ length: 6 }, () => car);
     // A whole snapshot as records: its empty profiles must not replace the file's.
@@ -122,16 +107,15 @@ describe("BackupController", () => {
     expect(log.state[0]?.message).toBe(
       "Import (merge): 1 profile(s), the settings of the 6 cars, the race settings, 1 record(s)",
     );
-    expect(reloads.count).toBe(1);
+    await vi.waitFor(() => expect(tuning.state.cars[0]).toMatchObject({ power: 40, preset: "user:Rain" }));
   });
 
-  it("changes nothing, and stays on the page, when an import cannot be written", async () => {
-    const { log, backup, reloads } = await createBackup(openStorage(true));
+  it("logs an import that cannot be written", async () => {
+    const { log, backup } = await createBackup(openStorage(true));
 
     await backup.importData(file({ presets: { Rain: profile } }), "merge");
 
     expect(log.state[0]).toMatchObject({ level: "error", message: expect.stringMatching(/^Import failed/) });
-    expect(reloads.count).toBe(0);
   });
 
   it("leaves the cars, the race settings and the records when the file has none, even replacing", async () => {

@@ -139,6 +139,64 @@ describe("PersonalStorage", () => {
     expect(await storage.setting("race")).toEqual({ mode: "time" });
   });
 
+  it("tells what it watches, now and at each change, from this storage or another on the same database", async () => {
+    const indexedDB = new IDBFactory();
+    const one = openStorage(indexedDB);
+    const other = openStorage(indexedDB);
+    const seen: unknown[] = [];
+    const stop = one.watch(() => one.setting("race"), (value) => seen.push(value), () => {});
+
+    await vi.waitFor(() => expect(seen).toEqual([undefined]));
+    await one.putSetting("race", { mode: "laps" });
+    await vi.waitFor(() => expect(seen).toEqual([undefined, { mode: "laps" }]));
+    await other.putSetting("race", { mode: "time" });
+    await vi.waitFor(() => expect(seen.at(-1)).toEqual({ mode: "time" }));
+    stop();
+  });
+
+  it("tells, once, that what it watches cannot be read when the database cannot be opened", async () => {
+    const unavailable = {
+      open: () => {
+        throw new DOMException("storage blocked", "SecurityError");
+      },
+    } as unknown as IDBFactory; // the one method Dexie calls to open
+    const storage = openStorage(unavailable);
+    const errors: unknown[] = [];
+
+    storage.watch(() => storage.setting("race"), () => {}, (error) => errors.push(error));
+
+    await vi.waitFor(() => expect(errors).toHaveLength(1));
+  });
+
+  it("changes a setting from what is kept, even when changes from two tabs run at once", async () => {
+    const indexedDB = new IDBFactory();
+    const tabs = [openStorage(indexedDB), openStorage(indexedDB)];
+    // Through async functions of its own, which Dexie cannot follow: the writer stays in the transaction.
+    const increment = (storage: PersonalStorage) =>
+      storage.update(async (writer) => {
+        const read = async () => Number((await writer.setting("count")) ?? 0);
+        const write = async () => writer.putSetting("count", (await read()) + 1);
+        await write();
+      });
+
+    await Promise.all(tabs.flatMap((tab) => [increment(tab), increment(tab)]));
+
+    expect(await tabs[0]?.setting("count")).toBe(4);
+  });
+
+  it("writes nothing of a change that fails", async () => {
+    const storage = openStorage();
+
+    await expect(
+      storage.update(async (writer) => {
+        await writer.putProfile({ name: "Wet" });
+        throw new Error("no");
+      }),
+    ).rejects.toThrow("no");
+
+    expect(await storage.profiles()).toEqual([]);
+  });
+
   it("keeps the settings", async () => {
     const storage = openStorage();
 

@@ -1,4 +1,4 @@
-import { Dexie, type EntityTable } from "dexie";
+import { Dexie, type EntityTable, liveQuery, type Transaction } from "dexie";
 import { browserPersistence, type Persistence } from "./persistence.ts";
 import {
   type CollectionCar,
@@ -33,6 +33,12 @@ type Database = Dexie & {
 /** The tables a replacing import empties first, when the snapshot has them. Settings are never emptied. */
 const REPLACEABLE = ["profiles", "collection", "trackPieces", "layouts"] as const;
 
+/** What a change made with `update` reads and writes, in one transaction. */
+export type StorageWriter = Pick<
+  PersonalStorage,
+  "profiles" | "setting" | "putProfile" | "deleteProfile" | "putSetting"
+>;
+
 /** How an import treats the records already kept. */
 export type RestoreMode = "merge" | "replace";
 
@@ -50,8 +56,8 @@ export type PersonalStorageOptions = {
 /**
  * The user's data in the browser's IndexedDB: the profiles they saved, the page's settings, the collection, the track
  * pieces owned, the layouts, and the date of the last export. The page's areas go through it; none of them opens
- * IndexedDB itself. It is the only copy: the page reads it once, when it starts (again after an import, by loading
- * the page again), and writes each change to it.
+ * IndexedDB itself. It is the only copy of the data: the page's areas write their changes to it, and `watch` what
+ * they show, which comes back from it whoever changed it: this tab, an import, or another tab.
  *
  * Once it keeps something of the user's, it asks the browser, once a visit, not to clear it.
  */
@@ -74,6 +80,37 @@ export class PersonalStorage {
       meta: "key",
     });
     this.#db = db;
+  }
+
+  /**
+   * Calls `listener` with what `read` reads, now and each time it changes, until the returned function is called.
+   * `read` reads through this storage's methods, and nothing else: they are what is watched.
+   */
+  watch<T>(read: () => Promise<T>, listener: (value: T) => void, onError: (error: unknown) => void): () => void {
+    let failed = false;
+    let stopped = false;
+    const fail = (error: unknown) => {
+      if (failed || stopped) return;
+      failed = true;
+      onError(error);
+    };
+    const subscription = liveQuery(read).subscribe({ next: listener, error: fail });
+    // A database that cannot be opened leaves liveQuery waiting, without a word: opening it says why.
+    this.#db.open().catch(fail);
+    return () => {
+      stopped = true;
+      subscription.unsubscribe();
+    };
+  }
+
+  /**
+   * Reads and writes the profiles and settings in one transaction: a change made from what is kept, never from an
+   * older copy. `change` only awaits the writer's methods.
+   */
+  async update(change: (writer: StorageWriter) => Promise<void>): Promise<void> {
+    const db = this.#db;
+    await db.transaction("rw", [db.profiles, db.settings], (transaction) => change(writerOf(transaction)));
+    this.#protect();
   }
 
   /** The profiles, unchecked: their fields are the tuning area's to check. */
@@ -178,4 +215,25 @@ export class PersonalStorage {
       // The browser refused: the data stays, the export is the backup.
     });
   }
+}
+
+/**
+ * The writer of a transaction: each call goes to it by name. Dexie would find it by itself only through the async
+ * functions it can follow, and a change may call its own: a call it lost would run outside, and the transaction
+ * would end before the change does.
+ */
+function writerOf(transaction: Transaction): StorageWriter {
+  const profiles = transaction.table<ProfileRecord, string>("profiles");
+  const settings = transaction.table<SettingRecord, string>("settings");
+  return {
+    profiles: () => profiles.toArray(),
+    setting: async (key) => (await settings.get(key))?.value,
+    putProfile: async (profile) => {
+      await profiles.put(profile);
+    },
+    deleteProfile: (name) => profiles.delete(name),
+    putSetting: async (key, value) => {
+      await settings.put({ key, value });
+    },
+  };
 }

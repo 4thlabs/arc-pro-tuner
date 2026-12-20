@@ -33,6 +33,9 @@ export type Lights = { lit: number; total: number; plan: LightsPlan };
 
 export type RaceState = {
   phase: RacePhase;
+  /** The settings the storage keeps, which the setup shows and changes. */
+  setup: RaceConfig;
+  /** The race's settings: the setup's, taken at the start and kept until back to the setup. */
   config: RaceConfig;
   lights: Lights | null;
   /** How many times the lights went green, the start and each restart: a new value is a green, not a cancel. */
@@ -72,8 +75,11 @@ const browserTimers: RaceTimers = {
 /** The key of the race's settings in the storage. */
 export const RACE_SETTING = "race";
 
-/** The race's settings as kept: read before the page starts (unchecked), and written on each change. */
-export type RaceSettings = { config: unknown; save(config: RaceConfig): void };
+/** Where the race's settings are kept: watched (unchecked), and changed from what is kept. */
+export type RaceSettings = {
+  watch(listener: (config: unknown) => void, onError: (error: unknown) => void): () => void;
+  update(change: (kept: unknown) => unknown): Promise<void>;
+};
 
 const LIGHT_MS = 1000;
 /** At the start the lights stay on a random while, so that nobody can guess the green. */
@@ -97,8 +103,13 @@ const newCars = (): RaceCar[] => sixOf({ passes: [], finished: false });
 export class RaceController extends Store<RaceState> {
   readonly #track: RaceTrack;
   readonly #log: EventLog;
-  readonly #save: (config: RaceConfig) => void;
+  readonly #settings: RaceSettings;
+  readonly #stopWatching: () => void;
   readonly #timers: RaceTimers;
+  /** A change of the settings failed: the next ones are not logged. */
+  #saveFailed = false;
+  /** Settles once the setup holds what the storage keeps, or the storage could not be read. */
+  readonly ready: Promise<void>;
   #timer: unknown = null;
   /** The phase that green brings back: racing, or finishing after a yellow flag. */
   #resumeTo: "racing" | "finishing" = "racing";
@@ -119,12 +130,26 @@ export class RaceController extends Store<RaceState> {
   #latest: { time: number; at: number } | null = null;
 
   constructor(track: RaceTrack, log: EventLog, settings: RaceSettings, timers: RaceTimers = browserTimers) {
-    const config = sanitizeConfig(asConfig(settings.config));
-    super({ phase: "setup", config, lights: null, greens: 0, cars: newCars(), finishOrder: [] });
+    const config = sanitizeConfig({});
+    super({ phase: "setup", setup: config, config, lights: null, greens: 0, cars: newCars(), finishOrder: [] });
     this.#track = track;
     this.#log = log;
-    this.#save = (next) => settings.save(next);
+    this.#settings = settings;
     this.#timers = timers;
+    let loaded = () => {};
+    this.ready = new Promise((resolve) => (loaded = resolve));
+    this.#stopWatching = settings.watch(
+      (kept) => {
+        const setup = sanitizeConfig(asConfig(kept));
+        // A race keeps the settings it started with.
+        this.#patch(this.state.phase === "setup" ? { setup, config: setup } : { setup });
+        loaded();
+      },
+      (error) => {
+        log.add(`Race settings not read: ${messageOf(error)}`, "error");
+        loaded();
+      },
+    );
 
     track.onPass(({ carId, time }) => this.#onPass(carId, time));
     // Power cut or connection lost during the race: a yellow flag, the clock stops. Lost during the lights: they stop,
@@ -142,16 +167,32 @@ export class RaceController extends Store<RaceState> {
     return this.#elapsed + (this.#since === null ? 0 : this.#timers.now() - this.#since);
   }
 
-  setConfig(config: Partial<RaceConfig>) {
-    if (this.state.phase !== "setup") return;
-    const next = sanitizeConfig({ ...this.state.config, ...config });
-    this.#patch({ config: next });
-    this.#save(next);
+  /** Stops showing the storage's changes: tests stop theirs. */
+  close() {
+    this.#stopWatching();
+  }
+
+  /** Changes the setup, from what the storage keeps: shown once written. Only in the setup. */
+  setConfig(config: Partial<RaceConfig>): Promise<void> {
+    if (this.state.phase !== "setup") return Promise.resolve();
+    return this.#change((kept) => ({ ...kept, ...config }));
+  }
+
+  /** Car `carId` races, or not. */
+  setRacing(carId: number, racing: boolean): Promise<void> {
+    if (this.state.phase !== "setup") return Promise.resolve();
+    return this.#change((kept) => ({ ...kept, cars: kept.cars.map((on, i) => (i === carId - 1 ? racing : on)) }));
+  }
+
+  /** If no car is picked yet, picks those `present` (their controller is plugged in). */
+  pickPresentCars(present: readonly boolean[]): Promise<void> {
+    if (this.state.phase !== "setup" || !present.some(Boolean)) return Promise.resolve();
+    return this.#change((kept) => (kept.cars.some(Boolean) ? kept : { ...kept, cars: [...present] }));
   }
 
   /** The lights, then green. The cars that do not race get no power. */
   start() {
-    const { phase, config } = this.state;
+    const { phase, setup: config } = this.state;
     if ((phase !== "setup" && phase !== "finished") || !config.cars.some(Boolean)) return;
     this.#clearTimer();
     this.#elapsed = 0;
@@ -162,7 +203,7 @@ export class RaceController extends Store<RaceState> {
     this.#offset = 0;
     this.#raw = sixOf(null);
     this.#latest = null;
-    this.#patch({ cars: newCars(), finishOrder: [] });
+    this.#patch({ config, cars: newCars(), finishOrder: [] });
     this.#track.setEnabled(config.cars);
     this.#log.add(config.mode === "laps" ? `${config.laps}-lap race` : `${config.minutes}-minute race`, "ok");
     this.#startLights();
@@ -208,8 +249,18 @@ export class RaceController extends Store<RaceState> {
   /** Back to the setup. */
   reset() {
     if (this.state.phase !== "finished") this.stop();
-    this.#patch({ phase: "setup", lights: null, cars: newCars(), finishOrder: [] });
+    this.#patch({ phase: "setup", config: this.state.setup, lights: null, cars: newCars(), finishOrder: [] });
     this.#elapsed = 0;
+  }
+
+  async #change(change: (kept: RaceConfig) => Partial<RaceConfig>) {
+    try {
+      await this.#settings.update((kept) => sanitizeConfig({ ...change(sanitizeConfig(asConfig(kept))) }));
+    } catch (error) {
+      if (this.#saveFailed) return;
+      this.#saveFailed = true;
+      this.#log.add(`Race settings not saved: ${messageOf(error)}`, "error");
+    }
   }
 
   /** The start's 5 lights, the green a random while after the last: nobody can guess it. */
@@ -366,3 +417,5 @@ function sanitizeConfig(raw: Partial<Record<keyof RaceConfig, unknown>>): RaceCo
 
 const asConfig = (config: unknown): Partial<Record<keyof RaceConfig, unknown>> =>
   config && typeof config === "object" ? config : {};
+
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));

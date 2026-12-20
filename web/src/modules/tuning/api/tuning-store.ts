@@ -1,5 +1,5 @@
 import { buildProfile, type CurveSettings } from "#libs/powerbase";
-import type { PersonalStorage, ProfileRecord } from "#libs/storage";
+import type { PersonalStorage, StorageWriter } from "#libs/storage";
 import { Store } from "#libs/store";
 import type { EventLog } from "#modules/common/api/event-log.ts";
 import {
@@ -23,26 +23,45 @@ export type DriveKey = "power" | "brake" | "paceSpeed";
 
 export type TuningState = { cars: readonly CarSettings[]; presets: UserPresets };
 
-/** What the page read from the storage before it starts, unchecked. */
-export type TuningData = { profiles: readonly ProfileRecord[]; cars: unknown };
-
 /**
- * The settings of the 6 cars and the user's saved profiles, kept in the personal storage (IndexedDB). The page reads
- * them when it starts; each change is written in the background, and a write that fails is logged. The built-in
- * presets are in the code, never stored.
+ * The settings of the 6 cars and the user's saved profiles. They are kept in the personal storage (IndexedDB), their
+ * only copy: the state is what the storage holds, shown as it changes (from this tab, an import or another tab), and
+ * each method writes its change to the storage, from what the storage holds. A change that cannot be written is not
+ * shown, and the first such error is logged. The built-in presets are in the code, never stored.
  */
 export class TuningStore extends Store<TuningState> {
   readonly #storage: PersonalStorage;
   readonly #log: EventLog;
+  readonly #stopWatching: () => void;
   /** A write failed: the next ones are not logged, the first error said it all. */
   #writeFailed = false;
+  /** Settles once the state holds what the storage keeps, or the storage could not be read. */
+  readonly ready: Promise<void>;
 
-  constructor({ profiles, cars }: TuningData, storage: PersonalStorage, log: EventLog) {
-    const presets = presetsOf(profiles);
-    // A car whose profile is gone keeps its curve, as `custom`.
-    super({ presets, cars: withKnownPresets(sanitizeCars(cars) ?? defaultCars(), presets) });
+  constructor(storage: PersonalStorage, log: EventLog) {
+    super({ presets: {}, cars: defaultCars() });
     this.#storage = storage;
     this.#log = log;
+    let loaded = () => {};
+    this.ready = new Promise((resolve) => (loaded = resolve));
+    this.#stopWatching = storage.watch(
+      async () => ({ profiles: await storage.profiles(), cars: await storage.setting(CARS_SETTING) }),
+      ({ profiles, cars }) => {
+        const presets = presetsOf(profiles);
+        // A car whose profile is gone keeps its curve, as `custom`.
+        this.setState({ presets, cars: withKnownPresets(sanitizeCars(cars) ?? defaultCars(), presets) });
+        loaded();
+      },
+      (error) => {
+        log.add(`Settings not read, nothing will be kept: ${messageOf(error)}`, "error");
+        loaded();
+      },
+    );
+  }
+
+  /** Stops showing the storage's changes: tests stop theirs. */
+  close() {
+    this.#stopWatching();
   }
 
   /** The curve of car `carId`, to save. */
@@ -56,31 +75,6 @@ export class TuningStore extends Store<TuningState> {
     return this.state.cars.map(({ power, brake, paceSpeed }) => ({ power, brake, paceSpeed }));
   }
 
-  /** Power, brake or pace speed. */
-  setDrive(carId: number, key: DriveKey, value: number) {
-    this.#updateCar(carId, (car) => ({ ...car, [key]: value }));
-  }
-
-  /** A curve setting: the curve is built again, and is custom from now on. */
-  setCurve(carId: number, key: keyof CurveSettings, value: number) {
-    this.#updateCar(carId, (car) => {
-      const next = { ...car, [key]: value, preset: CUSTOM_PRESET };
-      return { ...next, values: buildProfile(next) };
-    });
-  }
-
-  /** A curve drawn by hand. */
-  setValues(carId: number, values: readonly number[]) {
-    this.#updateCar(carId, (car) => ({ ...car, values: [...values], preset: CUSTOM_PRESET }));
-  }
-
-  /** A built-in preset, `user:<name>`, or `custom` (which changes nothing but the label). */
-  applyPreset(carId: number, preset: string) {
-    const name = userPresetName(preset);
-    const profile = name !== null ? this.state.presets[name] : isBuiltInPreset(preset) ? presetProfile(preset) : null;
-    this.#updateCar(carId, (car) => (profile ? { ...car, ...copyProfile(profile), preset } : { ...car, preset }));
-  }
-
   /** Whether a saved profile `name` exists with another curve than car `carId`'s: saving would replace it. */
   wouldReplace(name: string, carId: number): boolean {
     const existing = Object.hasOwn(this.state.presets, name) ? this.state.presets[name] : undefined;
@@ -88,43 +82,81 @@ export class TuningStore extends Store<TuningState> {
     return Boolean(existing && car && existing.values.some((v, i) => v !== car.values[i]));
   }
 
-  /** Car `carId`'s curve, saved under `name`: the car uses it from now on. */
-  savePreset(carId: number, name: string) {
-    const profile = this.profileOf(carId);
-    if (!profile) return;
-    this.setState({
-      presets: { ...this.state.presets, [name]: profile },
-      cars: this.state.cars.map((c, i) => (i === carId - 1 ? { ...c, preset: USER_PRESET_PREFIX + name } : c)),
+  /** Power, brake or pace speed. */
+  setDrive(carId: number, key: DriveKey, value: number): Promise<void> {
+    return this.#updateCar(carId, (car) => ({ ...car, [key]: value }));
+  }
+
+  /** A curve setting: the curve is built again, and is custom from now on. */
+  setCurve(carId: number, key: keyof CurveSettings, value: number): Promise<void> {
+    return this.#updateCar(carId, (car) => {
+      const next = { ...car, [key]: value, preset: CUSTOM_PRESET };
+      return { ...next, values: buildProfile(next) };
     });
-    this.#write(this.#storage.putProfile({ ...profile, name }));
-    this.#writeCars();
+  }
+
+  /** A curve drawn by hand. */
+  setValues(carId: number, values: readonly number[]): Promise<void> {
+    return this.#updateCar(carId, (car) => ({ ...car, values: [...values], preset: CUSTOM_PRESET }));
+  }
+
+  /** A built-in preset, `user:<name>`, or `custom` (which changes nothing but the label). */
+  applyPreset(carId: number, preset: string): Promise<void> {
+    return this.#change(async (writer) => {
+      const name = userPresetName(preset);
+      const saved = name !== null ? presetsOf(await writer.profiles())[name] : undefined;
+      const profile = saved ?? (isBuiltInPreset(preset) ? presetProfile(preset) : null);
+      await writeCars(writer, (car, id) => {
+        if (id !== carId) return car;
+        return profile ? { ...car, ...copyProfile(profile), preset } : { ...car, preset };
+      });
+    });
+  }
+
+  /** Car `carId`'s curve, saved under `name`: the car uses it from now on. */
+  savePreset(carId: number, name: string): Promise<void> {
+    return this.#change(async (writer) => {
+      const car = (await readCars(writer))[carId - 1];
+      if (!car) return;
+      await writer.putProfile({ ...sanitizeProfile(car), name });
+      await writeCars(writer, (c, id) => (id === carId ? { ...c, preset: USER_PRESET_PREFIX + name } : c));
+    });
   }
 
   /** A profile removed: the cars that used it keep their curve, as `custom`. */
-  deletePreset(name: string) {
-    const { [name]: _removed, ...presets } = this.state.presets;
-    this.setState({ presets, cars: withKnownPresets(this.state.cars, presets) });
-    this.#write(this.#storage.deleteProfile(name));
-    this.#writeCars();
+  deletePreset(name: string): Promise<void> {
+    return this.#change(async (writer) => {
+      await writer.deleteProfile(name);
+      const removed = USER_PRESET_PREFIX + name;
+      await writeCars(writer, (car) => (car.preset === removed ? { ...car, preset: CUSTOM_PRESET } : car));
+    });
   }
 
-  #updateCar(carId: number, update: (car: CarSettings) => CarSettings) {
-    this.setState({ ...this.state, cars: this.state.cars.map((car, i) => (i === carId - 1 ? update(car) : car)) });
-    this.#writeCars();
+  #updateCar(carId: number, update: (car: CarSettings) => CarSettings): Promise<void> {
+    return this.#change((writer) => writeCars(writer, (car, id) => (id === carId ? update(car) : car)));
   }
 
-  #writeCars() {
-    this.#write(this.#storage.putSetting(CARS_SETTING, this.state.cars));
-  }
-
-  /** IndexedDB runs the writes in the order they were made: a slider moved fast ends on its last value. */
-  #write(written: Promise<void>) {
-    written.catch((error: unknown) => {
+  /** IndexedDB runs the changes in the order they were made: a slider moved fast ends on its last value. */
+  async #change(change: (writer: StorageWriter) => Promise<void>): Promise<void> {
+    try {
+      await this.#storage.update(change);
+    } catch (error) {
       if (this.#writeFailed) return;
       this.#writeFailed = true;
       this.#log.add(`Settings not saved in this browser: ${messageOf(error)}`, "error");
-    });
+    }
   }
+}
+
+const readCars = async (writer: StorageWriter) => sanitizeCars(await writer.setting(CARS_SETTING)) ?? defaultCars();
+
+/** Writes the 6 cars, each changed by `update` (given the car and its id, from 1), from those kept. */
+async function writeCars(writer: StorageWriter, update: (car: CarSettings, carId: number) => CarSettings) {
+  const cars = await readCars(writer);
+  await writer.putSetting(
+    CARS_SETTING,
+    cars.map((car, i) => update(car, i + 1)),
+  );
 }
 
 const withKnownPresets = (cars: readonly CarSettings[], presets: UserPresets): CarSettings[] =>

@@ -8,52 +8,35 @@ import {
 import { type ExportData, exportFileName, exportJson, type UserRecords } from "#modules/backup/helpers/export-file.ts";
 import type { EventLog } from "#modules/common/api/event-log.ts";
 import { RACE_SETTING } from "#modules/race/api/race-controller.ts";
-import { CARS_SETTING, type TuningStore } from "#modules/tuning/api/tuning-store.ts";
-import { presetsOf, profileRecords, sanitizeCars } from "#modules/tuning/helpers/car-settings.ts";
+import { CARS_SETTING } from "#modules/tuning/api/tuning-store.ts";
+import { defaultCars, presetsOf, profileRecords, sanitizeCars } from "#modules/tuning/helpers/car-settings.ts";
 
-export type BackupOptions = {
-  appVersion: string;
-  /** Loads the page again, once an import is written: it then starts from what the storage keeps. */
-  reload: () => void;
-};
+export type BackupOptions = { appVersion: string };
 
 /**
- * The backup of the user's data: the export of everything to one file, and its import. The storage is the only copy
- * of the data: the export reads it, and the import writes it and loads the page again, which reads it.
+ * The backup of the user's data: the export of everything the storage keeps to one file, and its import, which the
+ * page's areas show as soon as it is written.
  */
 export class BackupController {
-  readonly #tuning: TuningStore;
   readonly #storage: PersonalStorage;
   readonly #log: EventLog;
   readonly #appVersion: string;
-  readonly #reload: () => void;
 
-  constructor(tuning: TuningStore, storage: PersonalStorage, log: EventLog, { appVersion, reload }: BackupOptions) {
-    this.#tuning = tuning;
+  constructor(storage: PersonalStorage, log: EventLog, { appVersion }: BackupOptions) {
     this.#storage = storage;
     this.#log = log;
     this.#appVersion = appVersion;
-    this.#reload = reload;
   }
 
-  /**
-   * The file of an export of all the user's data, as the storage keeps it. If the storage cannot be read, the file
-   * holds the profiles and the cars of the page.
-   */
+  /** The file of an export of all the user's data, as the storage keeps it. Throws if the storage cannot be read. */
   async createExport(now = new Date()): Promise<File> {
-    let kept: StorageSnapshot | null = null;
-    try {
-      kept = await this.#storage.snapshot();
-    } catch (error) {
-      this.#log.add(`Records not exported, only the profiles and cars: ${messageOf(error)}`, "error");
-    }
-    const setting = (key: string) => kept?.settings.find((entry) => entry.key === key)?.value;
-    const { presets, cars } = this.#tuning.state;
+    const kept = await this.#storage.snapshot();
+    const setting = (key: string) => kept.settings.find((entry) => entry.key === key)?.value;
     const data: ExportData = {
-      presets: kept ? presetsOf(kept.profiles) : presets,
-      cars: (kept && sanitizeCars(setting(CARS_SETTING))) ?? [...cars],
+      presets: presetsOf(kept.profiles),
+      cars: sanitizeCars(setting(CARS_SETTING)) ?? defaultCars(),
       race: setting(RACE_SETTING),
-      records: kept && { collection: kept.collection, trackPieces: kept.trackPieces, layouts: kept.layouts },
+      records: { collection: kept.collection, trackPieces: kept.trackPieces, layouts: kept.layouts },
     };
     return new File([exportJson(data, this.#appVersion, now)], exportFileName(now), { type: "application/json" });
   }
@@ -70,8 +53,7 @@ export class BackupController {
 
   /**
    * Imports a parsed file, merged with the data kept or replacing it, all in one transaction: if it fails, nothing
-   * changed. A file with no records, or no race settings, leaves those as they are, even when replacing. Once
-   * written, the page loads again.
+   * changed. A file with no cars, race settings or records leaves those as they are, even when replacing.
    */
   async importData(data: ExportData, mode: RestoreMode) {
     try {
@@ -81,7 +63,6 @@ export class BackupController {
       return;
     }
     this.#log.add(`Import (${mode}): ${importSummary(data)}`, "ok");
-    this.#reload();
   }
 }
 

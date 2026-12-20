@@ -1,5 +1,5 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { IDBFactory, IDBKeyRange } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppProviders } from "#app-providers.tsx";
@@ -22,10 +22,12 @@ afterEach(() => {
 });
 
 async function renderRace() {
-  const { router, ...services } = await createPage({
+  const { router, ready, ...services } = createPage({
     history: createMemoryHistory({ initialEntries: ["/race"] }),
     personalStorage,
   });
+  closing.push(services.tuning, services.race);
+  await ready;
   render(
     <AppProviders {...services}>
       <RouterProvider router={router} />
@@ -40,13 +42,14 @@ describe("the race page", () => {
     const { race } = await renderRace();
 
     fireEvent.click(screen.getByText("Time"));
+    await screen.findByText("minutes");
     fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "8" } });
     fireEvent.click(screen.getByLabelText(/Car 3/));
 
-    expect(race.state.config).toMatchObject({ mode: "time", minutes: 8 });
-    expect(race.state.config.cars[2]).toBe(true);
+    await waitFor(() => expect(race.state.setup).toMatchObject({ mode: "time", minutes: 8 }));
+    await waitFor(() => expect(race.state.setup.cars[2]).toBe(true));
     expect((screen.getByText("Start") as HTMLButtonElement).disabled).toBe(true);
-    await expect.poll(() => personalStorage.setting(RACE_SETTING)).toMatchObject({ mode: "time", minutes: 8 });
+    expect(await personalStorage.setting(RACE_SETTING)).toMatchObject({ mode: "time", minutes: 8 });
   });
 
   it("starts with the race settings kept", async () => {

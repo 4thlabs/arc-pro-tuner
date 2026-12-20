@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect } from "react";
 import { CAR_COUNT } from "#libs/powerbase";
 import { carColor } from "#modules/common/helpers/car-colors.ts";
+import { useDraft } from "#modules/common/hooks/use-draft.ts";
 import { RACE_LIMITS, type RaceMode } from "#modules/race/api/race-controller.ts";
 import { LightsTest } from "#modules/race/components/lights-test.tsx";
 import { StartGantry } from "#modules/race/components/start-gantry.tsx";
@@ -18,12 +19,12 @@ const CAR_IDS = Array.from({ length: CAR_COUNT }, (_, i) => i + 1);
 /** The kind of race, its length, the cars that take part, and the start. */
 export function RaceSetup({ present, connected }: RaceSetupProps) {
   const race = useRace();
-  const config = useRaceState((state) => state.config);
+  const config = useRaceState((state) => state.setup);
   const anyPresent = present.some(Boolean);
 
   // Nobody picked yet: the cars whose controller is plugged in.
   useEffect(() => {
-    if (!config.cars.some(Boolean) && anyPresent) race.setConfig({ cars: present });
+    if (!config.cars.some(Boolean) && anyPresent) void race.pickPresentCars(present);
   }, [config.cars, anyPresent, present, race]);
 
   const mode = (value: RaceMode, label: string) => (
@@ -31,13 +32,15 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
       type="button"
       className={config.mode === value ? "on" : undefined}
       aria-pressed={config.mode === value}
-      onClick={() => race.setConfig({ mode: value })}
+      onClick={() => void race.setConfig({ mode: value })}
     >
       {label}
     </button>
   );
 
   const length = config.mode === "laps" ? "laps" : "minutes";
+  // What is typed, even empty or out of the limits while typing: the value kept shows once the field is left.
+  const typed = useDraft(String(config[length]));
 
   return (
     <section className="race-setup">
@@ -56,8 +59,12 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
             type="number"
             min={RACE_LIMITS[length].min}
             max={RACE_LIMITS[length].max}
-            value={config[length]}
-            onChange={(event) => race.setConfig({ [length]: Number(event.target.value) })}
+            value={typed.shown}
+            onChange={(event) => {
+              typed.edit(event.target.value);
+              if (event.target.value !== "") void race.setConfig({ [length]: Number(event.target.value) });
+            }}
+            onBlur={typed.done}
           />
           {config.mode === "laps" ? "laps" : "minutes"}
         </label>
@@ -73,9 +80,7 @@ export function RaceSetup({ present, connected }: RaceSetupProps) {
               <input
                 type="checkbox"
                 checked={config.cars[carId - 1] ?? false}
-                onChange={(event) =>
-                  race.setConfig({ cars: config.cars.map((on, i) => (i === carId - 1 ? event.target.checked : on)) })
-                }
+                onChange={(event) => void race.setRacing(carId, event.target.checked)}
               />
               <span className="name">
                 Car {carId}

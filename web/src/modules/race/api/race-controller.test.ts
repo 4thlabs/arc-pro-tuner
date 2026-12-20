@@ -90,11 +90,29 @@ let track: FakeTrack;
 let timers: FakeTimers;
 let race: RaceController;
 /** The race's settings, as the storage would keep them. */
-let kept: RaceSettings;
+let kept: KeptSettings;
 
-/** Settings kept in memory, as the storage would keep them between visits. */
-function keptSettings(): RaceSettings {
-  const settings: RaceSettings = { config: undefined, save: (config) => (settings.config = config) };
+type KeptSettings = RaceSettings & { config: unknown };
+
+/**
+ * Settings kept in memory, as the storage would keep them between visits: a change is shown at once to those who
+ * watch, so that the tests stay synchronous.
+ */
+function keptSettings(): KeptSettings {
+  const listeners = new Set<(config: unknown) => void>();
+  const settings: KeptSettings = {
+    config: undefined,
+    watch: (listener) => {
+      listeners.add(listener);
+      listener(settings.config);
+      return () => listeners.delete(listener);
+    },
+    update: (change) => {
+      settings.config = change(settings.config);
+      for (const listener of listeners) listener(settings.config);
+      return Promise.resolve();
+    },
+  };
   return settings;
 }
 
@@ -269,6 +287,31 @@ describe("RaceController", () => {
 
     const again = new RaceController(track, new EventLog(), kept, timers);
     expect(again.state.config).toMatchObject({ mode: "time", minutes: 8, laps: 2, cars: TWO_CARS });
+  });
+
+  it("keeps the settings a race started with, whatever the setup becomes, until back to the setup", () => {
+    race.start();
+
+    // An import, or another tab.
+    void kept.update(() => ({ mode: "time", minutes: 15, cars: [false, false, true, false, false, false] }));
+
+    expect(race.state.setup).toMatchObject({ mode: "time", minutes: 15 });
+    expect(race.state.config).toMatchObject({ mode: "laps", cars: TWO_CARS });
+    race.stop();
+    expect(race.state.config.cars).toEqual(TWO_CARS);
+    race.reset();
+    expect(race.state.config).toMatchObject({ mode: "time", minutes: 15 });
+  });
+
+  it("picks the cars that are present only if none is picked", () => {
+    const fresh = new RaceController(track, new EventLog(), keptSettings(), timers);
+    const present = [false, true, false, true, false, false];
+
+    void fresh.pickPresentCars(present);
+    expect(fresh.state.setup.cars).toEqual(present);
+
+    void race.pickPresentCars(present);
+    expect(race.state.setup.cars).toEqual(TWO_CARS);
   });
 
 });
