@@ -54,7 +54,7 @@ The previous version, with profiles kept by a Rust server, is on the `server-ver
 
 Web Bluetooth only works over **https** or on **localhost**, with Chrome or Edge (desktop or Android). On iPhone, you need the Bluefy browser.
 
-You need Node 22.18+:
+You need Node 22.22+:
 
 ```bash
 cd web
