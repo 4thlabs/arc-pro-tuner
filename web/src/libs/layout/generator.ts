@@ -5,6 +5,7 @@ import {
   footprintOf,
   JOINT_TOLERANCE,
   type LaidPiece,
+  lengthOf,
   normalizeHeading,
   type Pose,
   spanOf,
@@ -83,7 +84,8 @@ type Goal = {
  *
  * Such a loop closes only when its pieces cancel exactly, which a random search finds with few kinds of pieces, rarely
  * with many. If it does not, half a loop is searched instead, from the powerbase to the opposite direction: the same
- * pieces again, after a straight as long as the powerbase, bring it back to the start, as the half turned round.
+ * pieces again, after straights as long as the powerbase (a standard straight, or two half straights...), bring it back to
+ * the start, as the half turned round.
  */
 export function generateLayout(options: GeneratorOptions): GeneratorResult {
   const powerbase = pieceOf(POWERBASE_REF);
@@ -119,14 +121,17 @@ export function generateLayout(options: GeneratorOptions): GeneratorResult {
   });
   if (loop) return { pieces: loop.map((step) => step.piece) };
 
-  // Half a turn: each piece twice, and a straight to stand for the powerbase in the second half.
-  const twin = [...owned.keys()].find((spec) => spec.kind === "straight" && spec.length === powerbase.length);
+  // Half a turn: each piece twice, and straights as long as the powerbase to stand for it in the second half. The
+  // layout has the half's steps twice, but the powerbase once and those straights instead.
+  const twin = straightsOf(owned, powerbase.length);
   if (!twin) return { failure: "not-found" };
   const pairs = new Map<PieceSpec, number>();
-  for (const [spec, count] of owned) pairs.set(spec, Math.floor((spec === twin ? count - 1 : count) / 2));
+  for (const [spec, count] of owned) {
+    pairs.set(spec, Math.floor((count - twin.filter((straight) => straight === spec).length) / 2));
+  }
   const half = search(first, choices, pairs, random, budget, fits, {
-    fewest: Math.ceil(fewest / 2),
-    most: Math.floor(most / 2),
+    fewest: Math.ceil((fewest + 1 - twin.length) / 2),
+    most: Math.floor((most + 1 - twin.length) / 2),
     turn: FULL_TURN / 2,
     reached: (last) => Math.abs(last.turned) === FULL_TURN / 2,
     reachable: () => true,
@@ -149,12 +154,39 @@ function choicesOf(owned: ReadonlyMap<PieceSpec, number>, style: GeneratorStyle)
 }
 
 /**
- * The layout from its first half: the straight that stands for the powerbase, then the same pieces. Null if one leaves
+ * The fewest straights owned (four at most) whose lengths add up to `length`, longest first: a standard straight, or
+ * two half straights... Null if none do.
+ */
+function straightsOf(owned: ReadonlyMap<PieceSpec, number>, length: number): PieceSpec[] | null {
+  const straights = [...owned.keys()]
+    .filter((spec) => spec.kind === "straight")
+    .sort((a, b) => lengthOf(b) - lengthOf(a));
+  let best: PieceSpec[] | null = null;
+  const pick = (from: number, left: number, chosen: PieceSpec[]) => {
+    if (left === 0) {
+      if (!best || chosen.length < best.length) best = chosen;
+      return;
+    }
+    if (chosen.length === 4 || (best && chosen.length + 1 >= best.length)) return;
+    straights.slice(from).forEach((spec, i) => {
+      const used = chosen.filter((other) => other === spec).length;
+      if (lengthOf(spec) <= left && used < (owned.get(spec) ?? 0)) pick(from + i, left - lengthOf(spec), [...chosen, spec]);
+    });
+  };
+  pick(0, length, []);
+  return best;
+}
+
+/**
+ * The layout from its first half: the straights that stand for the powerbase, then the same pieces. Null if one leaves
  * the table or overlaps another.
  */
-function secondHalf(steps: readonly Step[], twin: PieceSpec, fits: Fits): Step[] | null {
+function secondHalf(steps: readonly Step[], twin: readonly PieceSpec[], fits: Fits): Step[] | null {
   const laid = [...steps];
-  const pieces: [PieceSpec, Turn][] = [[twin, "right"], ...steps.slice(1).map((step): [PieceSpec, Turn] => [step.spec, step.piece.turn])];
+  const pieces: [PieceSpec, Turn][] = [
+    ...twin.map((spec): [PieceSpec, Turn] => [spec, "right"]),
+    ...steps.slice(1).map((step): [PieceSpec, Turn] => [step.spec, step.piece.turn]),
+  ];
   for (const [spec, turn] of pieces) {
     const previous = laid.at(-1);
     if (!previous) return null;

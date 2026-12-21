@@ -40,6 +40,23 @@ describe("generateLayout", () => {
     }
   });
 
+  it("stands for the powerbase with shorter straights when there is no standard straight", () => {
+    const inventory = { C8435: 1, C8207: 8, C8206: 16, C8234: 4 };
+
+    for (const [pieces, seed] of [
+      [20, 1],
+      [20, 2],
+      [24, 3],
+    ] as const) {
+      const layout = laid(generateLayout(options({ inventory, pieces, seed })));
+      const check = checkLayout(layout);
+
+      expect(check.valid).toBe(true);
+      expect(layout.length).toBeGreaterThanOrEqual(pieces * 0.75);
+      expect(check.counts.C8207 ?? 0).toBeLessThanOrEqual(8);
+    }
+  });
+
   it("generates the same layout from the same seed, and others from other seeds", () => {
     const first = generateLayout(options({ seed: 42 }));
 

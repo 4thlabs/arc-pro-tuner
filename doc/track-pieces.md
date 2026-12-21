@@ -57,5 +57,5 @@ A point of a layout is a sum of whole half-millimetres along 8 directions (the 1
 and the 8 others are independent over the rationals; every length above is a whole number of half-millimetres). The
 generator keeps these sums, and a loop closes when they all come back to 0: two points a millimetre apart can be far
 apart in these sums, and no pieces lead from one to the other. With few kinds of pieces, the search finds such loops;
-with many, it falls back to half a loop, completed by the same pieces after a straight as long as the powerbase
-(the layout is then the same when turned by half a turn).
+with many, it falls back to half a loop, completed by the same pieces after straights as long as the powerbase: a
+standard straight, or two half straights, or shorter ones (the layout is then the same when turned by half a turn).
