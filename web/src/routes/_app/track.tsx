@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { checkLayout, randomSeed } from "#libs/layout";
 import { GeneratorForm } from "#modules/layout/components/generator-form.tsx";
 import { LayoutCanvas } from "#modules/layout/components/layout-canvas.tsx";
@@ -30,6 +30,7 @@ function TrackPage() {
   const library = useLayoutLibrary();
   const pieces = useLayoutEditorState((state) => state.pieces);
   const revision = useLayoutEditorState((state) => state.revision);
+  const seed = useLayoutEditorState((state) => state.seed);
   const check = useMemo(() => checkLayout(pieces), [pieces]);
   // The form keeps its own values once shown.
   const [initial] = useState((): GeneratorParams => ({
@@ -37,20 +38,35 @@ function TrackPage() {
     seed: editor.state.seed ?? randomSeed(),
     ...search,
   }));
+  // The revision of the layout the link's parameters generate, while it is on the table as generated; null when the
+  // link has none. The link must never stand for another layout: opened again (Back), it would replace it.
+  const linked = useRef<number | null>(
+    search.seed !== undefined && search.seed === editor.state.seed ? editor.state.revision : null,
+  );
   useLayoutShortcuts(editor);
 
   const generate = (params: GeneratorParams) => {
-    editor.generate(generatorOptions(params, library.state.inventory));
+    if (!editor.generate(generatorOptions(params, library.state.inventory))) return;
+    linked.current = editor.state.revision;
     void navigate({ search: params, replace: true });
   };
 
-  // A shared link: its layout is generated when the page opens, unless it is the one on the table already. Only then:
-  // the generator's form changes the link after it generates.
+  // A shared link: its layout is generated when the page opens on an empty table, as it does in a new tab. A layout on
+  // the table is never replaced by a link: an older entry of the history can hold one, reached with Back.
   useEffect(() => {
-    if (initial.seed !== editor.state.seed && search.seed !== undefined) {
-      editor.generate(generatorOptions(initial, library.state.inventory));
-    }
+    if (search.seed === undefined || linked.current !== null || editor.state.pieces.length > 0) return;
+    if (editor.generate(generatorOptions(initial, library.state.inventory))) linked.current = editor.state.revision;
   }, []);
+
+  // The layout on the table is no longer the link's (changed, cleared, another loaded, or the link's failed): the
+  // link loses the generator's parameters. The editor's state is read as it is now: the effect above may have just
+  // generated.
+  useEffect(() => {
+    const { revision: now, seed: generated } = editor.state;
+    if (search.seed === undefined || (linked.current === now && generated !== null)) return;
+    linked.current = null;
+    void navigate({ search: {}, replace: true });
+  }, [editor, navigate, search.seed, revision, seed]);
 
   return (
     <main className="track-page">

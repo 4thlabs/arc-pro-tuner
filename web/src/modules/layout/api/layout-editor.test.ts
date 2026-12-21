@@ -97,4 +97,27 @@ describe("LayoutEditor", () => {
     expect(editor.generate({ ...options, inventory: { C8205: 3, C8206: 8 } })).toBe(false);
     expect(log.state[0]).toMatchObject({ level: "error", message: "No layout: add the powerbase to the pieces owned" });
   });
+
+  it("forgets the seed of a generated layout once its pieces change by hand", () => {
+    const options = { pieces: 12, table: { width: 3000, depth: 1800 }, style: "fast" as const };
+    const inventory = { C8435: 1, C8205: 3, C8206: 8 };
+    const changes: ((editor: LayoutEditor) => void)[] = [
+      (editor) => editor.add("C8207"),
+      (editor) => editor.moveTo(editor.state.selected ?? "", { x: 5000, y: 0 }),
+      (editor) => editor.rotate(),
+      (editor) => editor.flip(),
+      (editor) => editor.remove(),
+    ];
+
+    for (const change of changes) {
+      const { editor } = editorWith();
+      editor.generate({ ...options, inventory, seed: 5 });
+      editor.select(editor.state.pieces.find((piece) => piece.ref === "C8206")?.id ?? null);
+      expect(editor.state.seed).toBe(5);
+
+      change(editor);
+
+      expect(editor.state.seed).toBeNull();
+    }
+  });
 });

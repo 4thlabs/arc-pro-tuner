@@ -30,7 +30,10 @@ export type LayoutEditorState = {
   selected: string | null;
   /** The name the layout was loaded or saved under; empty for a new one. */
   name: string;
-  /** The seed the layout was generated from, until it is loaded from elsewhere or cleared. */
+  /**
+   * The seed the layout on the table was generated from, while it is as generated: a change to its pieces, another
+   * layout loaded, or a clear, forgets it.
+   */
   seed: number | null;
   /** A new value each time a whole layout comes in (loaded, generated, cleared): the view frames it again. */
   revision: number;
@@ -67,7 +70,7 @@ export class LayoutEditor extends Store<LayoutEditorState> {
     const end = at ? nearestFreeEnd(freeEnds, at, SNAP_REACH) : this.#nextEnd(freeEnds);
     const pose = end ? placementFrom(end.pose, "right") : (at ?? this.#aside());
     const piece: PlacedPiece = { id: this.#newId(), ref, turn: "right", heading: 0, ...pose };
-    this.setState({ ...this.state, pieces: [...this.state.pieces, piece], selected: piece.id });
+    this.#setPieces([...this.state.pieces, piece], piece.id);
   }
 
   select(id: string | null) {
@@ -113,7 +116,7 @@ export class LayoutEditor extends Store<LayoutEditorState> {
   remove() {
     const id = this.state.selected;
     if (id === null) return;
-    this.setState({ ...this.state, pieces: this.state.pieces.filter((piece) => piece.id !== id), selected: null });
+    this.#setPieces(this.state.pieces.filter((piece) => piece.id !== id), null);
   }
 
   /** Starts a new, empty layout. */
@@ -171,10 +174,15 @@ export class LayoutEditor extends Store<LayoutEditorState> {
   }
 
   #update(id: string, change: (piece: PlacedPiece) => PlacedPiece) {
-    this.setState({
-      ...this.state,
-      pieces: this.state.pieces.map((piece) => (piece.id === id ? change(piece) : piece)),
-    });
+    this.#setPieces(
+      this.state.pieces.map((piece) => (piece.id === id ? change(piece) : piece)),
+      this.state.selected,
+    );
+  }
+
+  /** The layout's pieces changed by hand: it is no longer the one its seed generates. */
+  #setPieces(pieces: readonly PlacedPiece[], selected: string | null) {
+    this.setState({ ...this.state, pieces, selected, seed: null });
   }
 
   #newId(): string {

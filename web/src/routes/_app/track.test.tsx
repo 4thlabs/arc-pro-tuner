@@ -1,5 +1,5 @@
 import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AppProviders } from "#app-providers.tsx";
 import { createPage } from "#page.ts";
@@ -9,8 +9,10 @@ afterEach(cleanup);
 
 const OVAL = ["ARC Pro powerbase", ...Array(4).fill("R2 curve 45°"), "Standard straight", ...Array(4).fill("R2 curve 45°")];
 
-async function renderTrack(url = "/track") {
-  const { router, ...services } = createPage({ history: createMemoryHistory({ initialEntries: [url] }) });
+async function renderTrack(url = "/track", before: (services: ReturnType<typeof createPage>) => void = () => {}) {
+  const page = createPage({ history: createMemoryHistory({ initialEntries: [url] }) });
+  before(page);
+  const { router, ...services } = page;
   render(
     <AppProviders {...services}>
       <RouterProvider router={router} />
@@ -94,5 +96,47 @@ describe("the track page", () => {
     expect(editor.state.seed).toBe(9);
     await screen.findByText("✓ Closed loop");
     expect(router.state.location.search).toMatchObject({ seed: 9, pieces: 12, style: "fast" });
+  });
+
+  it("keeps the layout built by hand after Clear, when Back leads to the page again", async () => {
+    localStorage.setItem("arc-tuner/track-pieces/v1", JSON.stringify({ C8435: 1, C8205: 3, C8206: 8 }));
+    const { editor, router } = await renderTrack("/track?seed=5&pieces=12");
+    expect(editor.state.seed).toBe(5);
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    add("Standard straight");
+    await router.navigate({ to: "/race" });
+    await screen.findByText("Start");
+    router.history.back();
+    await screen.findByRole("application", { name: "Layout" });
+
+    expect(router.state.location.search).toEqual({});
+    expect(editor.laidPieces()).toEqual([{ ref: "C8205", x: 0, y: 0, heading: 0, turn: "right" }]);
+  });
+
+  it("takes the generator out of the link once the layout changes, and does not put a failed one in it", async () => {
+    localStorage.setItem("arc-tuner/track-pieces/v1", JSON.stringify({ C8435: 1, C8205: 3, C8206: 8 }));
+    const { editor, router, log } = await renderTrack("/track?seed=5&pieces=12");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    add("Half straight");
+    const pieces = editor.state.pieces;
+    expect(editor.state.seed).toBeNull();
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+
+    fireEvent.change(screen.getByRole("spinbutton", { name: "ARC Pro powerbase owned" }), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate from the seed" }));
+
+    expect(log.state[0]?.level).toBe("error");
+    expect(editor.state.pieces).toBe(pieces);
+    expect(router.state.location.search).toEqual({});
+  });
+
+  it("does not replace the layout on the table with a link's", async () => {
+    localStorage.setItem("arc-tuner/track-pieces/v1", JSON.stringify({ C8435: 1, C8205: 3, C8206: 8 }));
+    const { editor, router } = await renderTrack("/track?seed=5&pieces=12", ({ editor }) => editor.add("C8205"));
+
+    expect(editor.state.pieces).toHaveLength(1);
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
   });
 });
