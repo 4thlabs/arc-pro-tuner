@@ -26,16 +26,15 @@ export function LayoutFiles() {
   const save = (event: FormEvent) => {
     event.preventDefault();
     if (!name || empty) return;
-    library.save(name, editor.laidPieces(), editor.state.seed);
+    if (!library.save(name, editor.laidPieces(), editor.state.seed)) return;
     editor.saved(name);
     setTyped(null);
     log.add(`Layout “${name}” saved`, "ok");
   };
 
   const remove = (id: string, layoutName: string) => {
-    library.remove(id);
     setRemoving(null);
-    log.add(`Layout “${layoutName}” removed`);
+    if (library.remove(id)) log.add(`Layout “${layoutName}” removed`);
   };
 
   return (

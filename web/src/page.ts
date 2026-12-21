@@ -30,7 +30,7 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   const tuning = new TuningStore(storage);
   const race = new RaceController(track, log, storage);
   // The track pieces and the layouts: the layout being edited stays while moving between pages.
-  const layouts = new LayoutLibrary(storage);
+  const layouts = new LayoutLibrary(storage, log);
   const editor = new LayoutEditor(log);
   // The screen stays on while the powerbase is connected.
   const screen = new ScreenWakeLock(track, log);
