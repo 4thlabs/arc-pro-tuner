@@ -56,6 +56,14 @@ describe("TuningStore", () => {
     expect(Object.keys(reloaded.state.presets)).toEqual(["Slow"]);
   });
 
+  it("lets a car's lane change double tap raise the yellow flag only once set, and keeps it", () => {
+    const tuning = new TuningStore(localStorage);
+    expect(tuning.state.cars.map((car) => car.yellowFlag)).toEqual(Array(6).fill(false));
+
+    tuning.setYellowFlag(4, true);
+    expect(new TuningStore(localStorage).state.cars[3]?.yellowFlag).toBe(true);
+  });
+
   it("keeps the profiles another tab saved, and takes them when it says so", () => {
     const one = new TuningStore(localStorage);
     const two = new TuningStore(localStorage);

@@ -3,7 +3,7 @@ import { finishSound, unlockAudio, yellowSound } from "#modules/race/helpers/bee
 import { useRace, useRaceState } from "#modules/race/hooks/use-race.ts";
 
 /**
- * Yellow flag and restart (also on the space bar; a double tap on a lane change button raises the flag too), stop,
+ * Yellow flag and restart (also on the space bar; a double tap on a lane change button set for it raises the flag too), stop,
  * and a new race once it is over; the flags' sounds.
  */
 export function RaceControls() {
@@ -54,7 +54,7 @@ export function RaceControls() {
         <button
           type="button"
           className="yellow big"
-          title="Also a double tap on a controller's lane change button"
+          title="Also a double tap on the lane change button of a controller set for it in its car's settings"
           onClick={() => race.yellowFlag()}
         >
           Yellow flag (space)

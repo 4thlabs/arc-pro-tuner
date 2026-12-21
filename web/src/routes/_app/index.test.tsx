@@ -41,6 +41,14 @@ describe("the settings page", () => {
     expect(localStorage.getItem("arc-tuner/settings/v1")).toContain('"max":60');
   });
 
+  it("lets a car's lane change double tap raise the yellow flag", async () => {
+    const { tuning } = await renderPage();
+    const card = document.querySelectorAll<HTMLElement>(".card")[2] as HTMLElement;
+    fireEvent.click(within(card).getByLabelText("Yellow flag on a lane change double tap"));
+
+    expect(tuning.state.cars.map((car) => car.yellowFlag)).toEqual([false, false, true, false, false, false]);
+  });
+
   it("applies a preset from the list", async () => {
     const { tuning } = await renderPage();
     const select = document.querySelector<HTMLSelectElement>(".card select");

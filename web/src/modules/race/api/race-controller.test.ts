@@ -8,7 +8,6 @@ class FakeTrack extends Store<{ powered: boolean; powerLock: string | null }> im
   connected = true;
   enabled: readonly boolean[] | null = null;
   #passListeners: ((pass: { carId: number; time: number }) => void)[] = [];
-  #doubleTapListeners: ((carId: number) => void)[] = [];
 
   constructor() {
     super({ powered: false, powerLock: null });
@@ -36,16 +35,6 @@ class FakeTrack extends Store<{ powered: boolean; powerLock: string | null }> im
   onPass(listener: (pass: { carId: number; time: number }) => void) {
     this.#passListeners.push(listener);
     return () => {};
-  }
-
-  onLaneDoubleTap(listener: (carId: number) => void) {
-    this.#doubleTapListeners.push(listener);
-    return () => {};
-  }
-
-  /** A driver double taps the lane change button. */
-  doubleTap(carId: number) {
-    for (const listener of this.#doubleTapListeners) listener(carId);
   }
 
   /** The link drops or comes back. */
@@ -239,19 +228,15 @@ describe("RaceController", () => {
     expect(track.state.powered).toBe(true);
   });
 
-  it("raises the yellow flag on a double tap on a controller's lane change button, during the race only", () => {
+  it("logs who raised the yellow flag", () => {
     const log = new EventLog();
     race = new RaceController(track, log, localStorage, timers);
     race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
-    track.doubleTap(1);
-    expect(race.state.phase).toBe("setup");
-
     race.start();
     toGreen();
-    track.doubleTap(5);
+    race.yellowFlag("car 5");
 
     expect(race.state.phase).toBe("yellow");
-    expect(track.powerLock).toBe("Yellow flag");
     expect(log.state[0]).toMatchObject({ message: "Yellow flag (car 5)", level: "error" });
   });
 

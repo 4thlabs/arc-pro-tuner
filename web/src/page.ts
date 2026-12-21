@@ -41,6 +41,11 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   // The Command carries the power, the brake and the pace speed of the settings: sent again when they change.
   track.setCars(tuning.drives());
   tuning.subscribe(() => track.setCars(tuning.drives()));
+  // A double tap on the lane change button of a controller whose settings allow it raises the yellow flag: the only
+  // button left free on the controllers. Best on a marshal's: a driver who taps twice to change lanes would raise it.
+  track.onLaneDoubleTap((carId) => {
+    if (tuning.state.cars[carId - 1]?.yellowFlag) race.yellowFlag(`car ${carId}`);
+  });
 
   const router = createPageRouter(history);
   return { log, track, tuning, race, trace, screen, router };

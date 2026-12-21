@@ -14,6 +14,8 @@ export type CarSettings = Profile & {
   paceSpeed: number;
   /** The preset the curve comes from: a built-in key, `user:<name>`, or `custom`. */
   preset: string;
+  /** A double tap on the controller's lane change button raises the race's yellow flag. */
+  yellowFlag: boolean;
 };
 
 /** The user's saved profiles, by name. */
@@ -74,6 +76,7 @@ export function sanitizeCar(input: unknown): CarSettings {
     brake: Math.round(toNumber(raw.brake, DEFAULTS.brake, LIMITS.brake)),
     paceSpeed: Math.round(toNumber(raw.paceSpeed, DEFAULTS.paceSpeed, LIMITS.paceSpeed)),
     preset: typeof raw.preset === "string" ? raw.preset : DEFAULTS.preset,
+    yellowFlag: raw.yellowFlag === true,
   };
 }
 

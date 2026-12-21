@@ -71,6 +71,8 @@ button.go { background: #173527; border-color: #2b6b4c; }
 .row label { color: var(--mute); font-size: 13px; }
 .row output { text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; }
 .row .pace { padding: 4px 6px; font-size: 13px; }
+.toggle { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; color: var(--mute); cursor: pointer; }
+.toggle input { accent-color: var(--car); width: 16px; height: 16px; margin: 0; }
 .row .pace.on { background: var(--car); border-color: var(--car); color: #111; font-weight: 600; }
 input[type="range"] { width: 100%; accent-color: var(--car); }
 canvas {

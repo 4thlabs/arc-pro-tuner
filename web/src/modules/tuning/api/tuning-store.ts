@@ -65,6 +65,11 @@ export class TuningStore extends Store<TuningState> {
     this.#updateCar(carId, (car) => ({ ...car, [key]: value }));
   }
 
+  /** Whether a double tap on car `carId`'s lane change button raises the race's yellow flag. */
+  setYellowFlag(carId: number, on: boolean) {
+    this.#updateCar(carId, (car) => ({ ...car, yellowFlag: on }));
+  }
+
   /** A curve setting: the curve is built again, and is custom from now on. */
   setCurve(carId: number, key: keyof CurveSettings, value: number) {
     this.#updateCar(carId, (car) => {
