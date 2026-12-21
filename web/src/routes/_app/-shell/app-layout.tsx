@@ -20,6 +20,7 @@ export function AppLayout() {
             Profiles
           </Link>
           <Link to="/race">Race</Link>
+          <Link to="/track">Track</Link>
         </nav>
         <ConnectionControls />
         <ScreenOnBadge />

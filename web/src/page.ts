@@ -3,6 +3,8 @@ import { Powerbase } from "#libs/powerbase";
 import { EventLog } from "#modules/common/api/event-log.ts";
 import { TraceRecorder } from "#modules/debug/api/trace-recorder.ts";
 import { debugFlag } from "#modules/debug/helpers/debug-flag.ts";
+import { LayoutEditor } from "#modules/layout/api/layout-editor.ts";
+import { LayoutLibrary } from "#modules/layout/api/layout-library.ts";
 import { RaceController } from "#modules/race/api/race-controller.ts";
 import { ScreenWakeLock } from "#modules/screen/api/screen-wake-lock.ts";
 import { TrackController } from "#modules/track/api/track-controller.ts";
@@ -27,6 +29,9 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   const track = new TrackController(powerbase, log);
   const tuning = new TuningStore(storage);
   const race = new RaceController(track, log, storage);
+  // The track pieces and the layouts: the layout being edited stays while moving between pages.
+  const layouts = new LayoutLibrary(storage);
+  const editor = new LayoutEditor(log);
   // The screen stays on while the powerbase is connected.
   const screen = new ScreenWakeLock(track, log);
   // Debug mode (`?debug`): the Bluetooth trace goes to the debug server, which keeps it if started with ARC_TRACE_FILE.
@@ -43,5 +48,5 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   tuning.subscribe(() => track.setCars(tuning.drives()));
 
   const router = createPageRouter(history);
-  return { log, track, tuning, race, trace, screen, router };
+  return { log, track, tuning, race, layouts, editor, trace, screen, router };
 }
