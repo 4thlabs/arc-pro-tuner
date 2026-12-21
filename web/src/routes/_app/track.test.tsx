@@ -139,4 +139,36 @@ describe("the track page", () => {
     expect(editor.state.pieces).toHaveLength(1);
     await waitFor(() => expect(router.state.location.search).toEqual({}));
   });
+
+  it("does not keep a link with the same seed and other parameters than the layout on the table", async () => {
+    localStorage.setItem("arc-tuner/track-pieces/v1", JSON.stringify({ C8435: 1, C8205: 6, C8206: 8, C8234: 8 }));
+    const { editor, router } = await renderTrack("/track?seed=5&pieces=12");
+    await router.navigate({ to: "/race" });
+    await screen.findByText("Start");
+    await router.navigate({ to: "/track" });
+    await screen.findByRole("application", { name: "Layout" });
+
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Pieces, at most" }), { target: { value: "24" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Seed" }), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Generate from the seed" }));
+    const pieces = editor.state.pieces;
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ seed: 5, pieces: 24 }));
+    router.history.back();
+    await screen.findByText("Start");
+    router.history.back();
+    await screen.findByRole("application", { name: "Layout" });
+
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+    expect(editor.state.pieces).toBe(pieces);
+  });
+
+  it("takes the generator out of the link when the pieces owned change: it would give another layout", async () => {
+    localStorage.setItem("arc-tuner/track-pieces/v1", JSON.stringify({ C8435: 1, C8205: 3, C8206: 8 }));
+    const { router } = await renderTrack("/track?seed=5&pieces=12");
+    expect(router.state.location.search).toMatchObject({ seed: 5 });
+
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Half straight owned" }), { target: { value: "2" } });
+
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
 });

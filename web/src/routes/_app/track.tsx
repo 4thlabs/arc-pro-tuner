@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { checkLayout, randomSeed } from "#libs/layout";
+import { checkLayout, type GeneratorOptions, randomSeed } from "#libs/layout";
 import { GeneratorForm } from "#modules/layout/components/generator-form.tsx";
 import { LayoutCanvas } from "#modules/layout/components/layout-canvas.tsx";
 import { LayoutFiles } from "#modules/layout/components/layout-files.tsx";
@@ -11,9 +11,15 @@ import {
   DEFAULT_PARAMS,
   type GeneratorParams,
   generatorOptions,
+  sameGeneration,
   searchOf,
 } from "#modules/layout/helpers/generator-params.ts";
-import { useLayoutEditor, useLayoutEditorState, useLayoutLibrary } from "#modules/layout/hooks/use-layout.ts";
+import {
+  useLayoutEditor,
+  useLayoutEditorState,
+  useLayoutLibrary,
+  useLayoutLibraryState,
+} from "#modules/layout/hooks/use-layout.ts";
 import { useLayoutShortcuts } from "#modules/layout/hooks/use-layout-shortcuts.ts";
 
 export const Route = createFileRoute("/_app/track")({
@@ -30,7 +36,8 @@ function TrackPage() {
   const library = useLayoutLibrary();
   const pieces = useLayoutEditorState((state) => state.pieces);
   const revision = useLayoutEditorState((state) => state.revision);
-  const seed = useLayoutEditorState((state) => state.seed);
+  const generated = useLayoutEditorState((state) => state.generated);
+  const inventory = useLayoutLibraryState((state) => state.inventory);
   const check = useMemo(() => checkLayout(pieces), [pieces]);
   // The form keeps its own values once shown.
   const [initial] = useState((): GeneratorParams => ({
@@ -38,16 +45,21 @@ function TrackPage() {
     seed: editor.state.seed ?? randomSeed(),
     ...search,
   }));
-  // The revision of the layout the link's parameters generate, while it is on the table as generated; null when the
-  // link has none. The link must never stand for another layout: opened again (Back), it would replace it.
-  const linked = useRef<number | null>(
-    search.seed !== undefined && search.seed === editor.state.seed ? editor.state.revision : null,
+  // The generation the link stands for: the one of the layout on the table, if the link gives that layout again (all its
+  // parameters, with the pieces owned); null otherwise. The link must never stand for another layout: a copy of it
+  // would give another one.
+  const linked = useRef<GeneratorOptions | null>(
+    search.seed !== undefined &&
+      editor.state.generated !== null &&
+      sameGeneration(editor.state.generated, generatorOptions(initial, library.state.inventory))
+      ? editor.state.generated
+      : null,
   );
   useLayoutShortcuts(editor);
 
   const generate = (params: GeneratorParams) => {
     if (!editor.generate(generatorOptions(params, library.state.inventory))) return;
-    linked.current = editor.state.revision;
+    linked.current = editor.state.generated;
     void navigate({ search: params, replace: true });
   };
 
@@ -55,18 +67,22 @@ function TrackPage() {
   // the table is never replaced by a link: an older entry of the history can hold one, reached with Back.
   useEffect(() => {
     if (search.seed === undefined || linked.current !== null || editor.state.pieces.length > 0) return;
-    if (editor.generate(generatorOptions(initial, library.state.inventory))) linked.current = editor.state.revision;
+    if (editor.generate(generatorOptions(initial, library.state.inventory))) linked.current = editor.state.generated;
   }, []);
 
-  // The layout on the table is no longer the link's (changed, cleared, another loaded, or the link's failed): the
-  // link loses the generator's parameters. The editor's state is read as it is now: the effect above may have just
-  // generated.
+  // The link no longer gives the layout on the table (changed, cleared, another loaded, the pieces owned changed, or
+  // the link's generation failed): it loses the generator's parameters. The editor's and the library's states are read
+  // as they are now: the effect above may have just generated.
   useEffect(() => {
-    const { revision: now, seed: generated } = editor.state;
-    if (search.seed === undefined || (linked.current === now && generated !== null)) return;
+    const current = editor.state.generated;
+    const stands =
+      linked.current !== null &&
+      linked.current === current &&
+      sameGeneration(current, { ...current, inventory: library.state.inventory });
+    if (search.seed === undefined || stands) return;
     linked.current = null;
     void navigate({ search: {}, replace: true });
-  }, [editor, navigate, search.seed, revision, seed]);
+  }, [editor, library, navigate, search.seed, generated, inventory]);
 
   return (
     <main className="track-page">

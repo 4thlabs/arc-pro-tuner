@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { generatorOptions, searchOf } from "#modules/layout/helpers/generator-params.ts";
+import { generatorOptions, sameGeneration, searchOf } from "#modules/layout/helpers/generator-params.ts";
 
 describe("searchOf", () => {
   it("keeps the valid parameters of the URL, and leaves out the others", () => {
@@ -24,5 +24,20 @@ describe("generatorOptions", () => {
       style: "fast",
       seed: 1,
     });
+  });
+});
+
+describe("sameGeneration", () => {
+  it("needs every parameter and the same pieces owned, a reference absent being none owned", () => {
+    const params = { seed: 1, pieces: 20, width: 300, depth: 180, style: "fast" as const };
+    const options = generatorOptions(params, { C8435: 1, C8205: 4 });
+
+    expect(sameGeneration(options, generatorOptions(params, { C8435: 1, C8205: 4, C8206: 0 }))).toBe(true);
+    expect(sameGeneration(options, generatorOptions({ ...params, pieces: 24 }, { C8435: 1, C8205: 4 }))).toBe(false);
+    expect(sameGeneration(options, generatorOptions({ ...params, depth: 200 }, { C8435: 1, C8205: 4 }))).toBe(false);
+    expect(sameGeneration(options, generatorOptions({ ...params, style: "technical" }, { C8435: 1, C8205: 4 }))).toBe(
+      false,
+    );
+    expect(sameGeneration(options, generatorOptions(params, { C8435: 1, C8205: 5 }))).toBe(false);
   });
 });

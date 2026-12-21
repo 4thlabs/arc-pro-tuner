@@ -48,3 +48,19 @@ export function generatorOptions(params: GeneratorParams, inventory: Inventory):
     seed: params.seed,
   };
 }
+
+/**
+ * Whether two generations give the same layout: the same seed, pieces, table and style, and the same pieces owned (a
+ * reference absent is none owned).
+ */
+export function sameGeneration(a: GeneratorOptions, b: GeneratorOptions): boolean {
+  const refs = new Set([...Object.keys(a.inventory), ...Object.keys(b.inventory)]);
+  return (
+    a.seed === b.seed &&
+    a.pieces === b.pieces &&
+    a.style === b.style &&
+    a.table.width === b.table.width &&
+    a.table.depth === b.table.depth &&
+    [...refs].every((ref) => (a.inventory[ref] ?? 0) === (b.inventory[ref] ?? 0))
+  );
+}
