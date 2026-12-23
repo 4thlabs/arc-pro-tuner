@@ -42,6 +42,19 @@ class FakePowerbase extends Powerbase {
   clock(timestamp: number) {
     this.emit("throttle", { sequence: 0, timestamp, digital: true, picVersion: 0, baseVersion: 0, cars: [] });
   }
+
+  /** A Throttle notification with the lane change double tap flag of car 1..6. */
+  doubleTaps(...taps: boolean[]) {
+    const cars = taps.map((laneDoubleTap) => ({
+      trigger: 0,
+      brake: false,
+      lane: false,
+      laneDoubleTap,
+      controllerVersion: 1,
+      present: true,
+    }));
+    this.emit("throttle", { sequence: 0, timestamp: 100, digital: true, picVersion: 0, baseVersion: 0, cars });
+  }
 }
 
 let powerbase: FakePowerbase;
@@ -261,6 +274,30 @@ describe("TrackController", () => {
     powerbase.sendCommand = () => Promise.resolve();
     await track.setPower(false);
     expect(track.state.commandFailed).toBe(false);
+  });
+
+  it("tells a double tap on the lane change button once, when the powerbase's flag comes on", () => {
+    const taps: number[] = [];
+    track.onLaneDoubleTap((carId) => taps.push(carId));
+    powerbase.doubleTaps(false, false, false);
+    powerbase.doubleTaps(false, true, false);
+    powerbase.doubleTaps(false, true, true);
+    powerbase.doubleTaps(false, false, true);
+    powerbase.doubleTaps(false, true, false);
+
+    expect(taps).toEqual([2, 3, 2]);
+  });
+
+  it("does not take a flag already on after connecting for a double tap", async () => {
+    const taps: number[] = [];
+    track.onLaneDoubleTap((carId) => taps.push(carId));
+    powerbase.doubleTaps(true);
+    powerbase.emit("disconnect", undefined);
+    await track.connect();
+    powerbase.doubleTaps(true);
+    powerbase.doubleTaps(true);
+
+    expect(taps).toEqual([]);
   });
 
   it("tells each pass on the line, with its time", async () => {

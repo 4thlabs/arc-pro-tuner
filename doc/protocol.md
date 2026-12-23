@@ -96,6 +96,10 @@ Measured:
 - The controller's color is not sent. On the test track, the order is: 1 red, 2 green, 3 blue, 4 yellow,
   5 orange, 6 white.
 
+**To verify**: how long `lane_change_double_tapped` stays set: in one notification only, or until something clears it.
+The page raises the yellow flag when a car's bit goes from 0 to 1, which holds for a bit set once or for a few
+notifications, but not for a bit that never goes back to 0.
+
 ## Command (`3B0A`, write / read, 20 bytes)
 
 Everything the powerbase applies to the cars, not just a race state. Reference model: `CommandState`

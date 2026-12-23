@@ -113,6 +113,8 @@ export type CarThrottle = {
   brake: boolean;
   /** Lane change button pressed. */
   lane: boolean;
+  /** The powerbase saw a double tap on the lane change button. */
+  laneDoubleTap: boolean;
   controllerVersion: number;
   /** A controller is plugged in. */
   present: boolean;
@@ -138,6 +140,7 @@ export function decodeThrottle(view: DataView): ThrottleState {
       trigger: byte & 0x3f,
       brake: Boolean(byte & 0x40),
       lane: Boolean(byte & 0x80),
+      laneDoubleTap: Boolean(flags & (1 << (2 + i))),
       controllerVersion,
       present: controllerVersion !== NO_CONTROLLER,
     });

@@ -228,6 +228,18 @@ describe("RaceController", () => {
     expect(track.state.powered).toBe(true);
   });
 
+  it("logs who raised the yellow flag", () => {
+    const log = new EventLog();
+    race = new RaceController(track, log, localStorage, timers);
+    race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
+    race.start();
+    toGreen();
+    race.yellowFlag("car 5");
+
+    expect(race.state.phase).toBe("yellow");
+    expect(log.state[0]).toMatchObject({ message: "Yellow flag (car 5)", level: "error" });
+  });
+
   it("raises the yellow flag when the power is cut from elsewhere", () => {
     race.start();
     toGreen();

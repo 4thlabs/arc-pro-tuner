@@ -162,8 +162,8 @@ export class RaceController extends Store<RaceState> {
     this.#startLights();
   }
 
-  /** Yellow flag: no power, the clock stops. During the restart's lights, they start again. */
-  yellowFlag() {
+  /** Yellow flag: no power, the clock stops. During the restart's lights, they start again. `by` says who asked. */
+  yellowFlag(by?: string) {
     const { phase } = this.state;
     if (phase === "countdown" && this.#elapsed > 0) {
       this.#clearTimer();
@@ -178,7 +178,7 @@ export class RaceController extends Store<RaceState> {
     this.#resumeTo = phase;
     this.#patch({ phase: "yellow" });
     this.#track.lockPower("Yellow flag");
-    this.#log.add("Yellow flag", "error");
+    this.#log.add(by ? `Yellow flag (${by})` : "Yellow flag", "error");
   }
 
   /** After a yellow flag: 3 lights, then green; the 5 of the start if the race never went green. */

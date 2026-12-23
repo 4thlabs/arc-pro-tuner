@@ -55,6 +55,9 @@ export class TrackController extends Store<TrackSnapshot> {
   /** The cars that may run, all when null: the others get no power and no pace car. */
   #enabled: readonly boolean[] | null = null;
   readonly #passListeners = new Set<(pass: TrackPass) => void>();
+  readonly #doubleTapListeners = new Set<(carId: number) => void>();
+  /** The lane change double tap flag of car 1..6 in the last Throttle notification; null before the first. */
+  #doubleTaps: readonly boolean[] | null = null;
   readonly #timers = Array.from({ length: CAR_COUNT }, () => new LapTimer());
   #pendingThrottle: ThrottleState | null = null;
   /** The powerbase clock, in ticks, from the last Throttle notification, and when it came, in ms. */
@@ -169,6 +172,16 @@ export class TrackController extends Store<TrackSnapshot> {
     return () => this.#passListeners.delete(listener);
   }
 
+  /**
+   * Calls `listener` with the car's id when a driver double taps the lane change button; returns the function that
+   * stops it. A tap counts when the powerbase's flag comes on: a flag that stays on over several notifications is one
+   * double tap, and a flag already on in the first notification after connecting is none.
+   */
+  onLaneDoubleTap(listener: (carId: number) => void): () => void {
+    this.#doubleTapListeners.add(listener);
+    return () => this.#doubleTapListeners.delete(listener);
+  }
+
   async sendProfile(carId: number, values: readonly number[]) {
     try {
       await this.#powerbase.sendProfile(carId, values);
@@ -236,6 +249,7 @@ export class TrackController extends Store<TrackSnapshot> {
       this.#powered = this.state.powered ? [{ since: Number.NEGATIVE_INFINITY, until: null }] : [];
     }
     this.#clock = { time: state.timestamp, at: performance.now() };
+    this.#onDoubleTaps(state.cars.map((car) => car.laneDoubleTap));
     if (!this.#pendingThrottle) {
       requestAnimationFrame(() => {
         if (this.#pendingThrottle) this.#patch({ live: this.#pendingThrottle.cars });
@@ -243,6 +257,17 @@ export class TrackController extends Store<TrackSnapshot> {
       });
     }
     this.#pendingThrottle = state;
+  }
+
+  // Told at once, not on the next frame: a yellow flag cannot wait.
+  #onDoubleTaps(taps: readonly boolean[]) {
+    const before = this.#doubleTaps;
+    this.#doubleTaps = taps;
+    if (!before) return;
+    taps.forEach((tap, i) => {
+      if (!tap || before[i]) return;
+      for (const listener of this.#doubleTapListeners) listener(i + 1);
+    });
   }
 
   // With the power off, the powerbase clock runs on, as the page stays in the racing state: a car put back on the track
@@ -263,6 +288,7 @@ export class TrackController extends Store<TrackSnapshot> {
   #onDisconnect() {
     for (const timer of this.#timers) timer.restart();
     this.#pendingThrottle = null;
+    this.#doubleTaps = null;
     this.#patch({ status: "disconnected", deviceName: null, pace: sixOf(false), live: sixOf(null) });
     this.#log.add("Powerbase disconnected", "error");
   }
