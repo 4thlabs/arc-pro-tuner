@@ -14,7 +14,7 @@ export type CarSettings = Profile & {
   paceSpeed: number;
   /** The preset the curve comes from: a built-in key, `user:<name>`, or `custom`. */
   preset: string;
-  /** A double tap on the controller's lane change button raises the race's yellow flag. */
+  /** A double tap on the controller's lane change button raises the race's yellow flag, and during one restarts it. */
   yellowFlag: boolean;
 };
 

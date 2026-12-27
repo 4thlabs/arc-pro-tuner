@@ -96,9 +96,10 @@ Measured:
 - The controller's color is not sent. On the test track, the order is: 1 red, 2 green, 3 blue, 4 yellow,
   5 orange, 6 white.
 
-**To verify**: how long `lane_change_double_tapped` stays set: in one notification only, or until something clears it.
-The page raises the yellow flag when a car's bit goes from 0 to 1, which holds for a bit set once or for a few
-notifications, but not for a bit that never goes back to 0.
+- `lane_change_double_tapped` is a toggle, not a pulse: it **flips at each double tap** of the car's lane change
+  button (`lane_change_button`), and stays as it is until the next one, for seconds (2.4 to 7.8 s in the trace). Each
+  double tap flips it once. It is still reported while the power is cut. The page acts on each change of the bit,
+  either way; the first notification after connecting only gives its state, as the bit may be 1 after earlier taps.
 
 ## Command (`3B0A`, write / read, 20 bytes)
 

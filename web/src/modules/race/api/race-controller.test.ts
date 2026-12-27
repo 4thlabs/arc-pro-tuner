@@ -240,6 +240,112 @@ describe("RaceController", () => {
     expect(log.state[0]).toMatchObject({ message: "Yellow flag (car 5)", level: "error" });
   });
 
+  it("logs who restarted the race", () => {
+    const log = new EventLog();
+    race = new RaceController(track, log, localStorage, timers);
+    race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
+    race.start();
+    toGreen();
+    race.flagOrRestart("car 5");
+    race.flagOrRestart("car 5");
+
+    expect(log.state.slice(0, 2)).toMatchObject([
+      { message: "Restart (car 5)", level: "ok" },
+      { message: "Yellow flag (car 5)", level: "error" },
+    ]);
+
+    timers.advance(4000);
+    race.yellowFlag();
+    race.resume();
+    expect(log.state[0]).toMatchObject({ message: "Restart", level: "ok" });
+  });
+
+  describe("flagOrRestart", () => {
+    it("raises the yellow flag during the race", () => {
+      race.start();
+      toGreen();
+      race.flagOrRestart();
+
+      expect(race.state.phase).toBe("yellow");
+      expect(track.state.powered).toBe(false);
+    });
+
+    it("restarts after a yellow flag: 3 lights, then green", () => {
+      race.start();
+      toGreen();
+      race.flagOrRestart();
+      race.flagOrRestart();
+
+      expect(race.state).toMatchObject({ phase: "countdown", lights: { total: 3 } });
+      timers.advance(4000);
+      expect(race.state.phase).toBe("racing");
+      expect(track.state.powered).toBe(true);
+    });
+
+    it("brings back the yellow flag during the restart's lights, and logs who did", () => {
+      const log = new EventLog();
+      race = new RaceController(track, log, localStorage, timers);
+      race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
+      race.start();
+      toGreen();
+      timers.advance(1000);
+      race.flagOrRestart();
+      race.flagOrRestart();
+      timers.advance(2000);
+      race.flagOrRestart("car 5");
+
+      expect(race.state).toMatchObject({ phase: "yellow", lights: null });
+      expect(log.state[0]).toMatchObject({ message: "Yellow flag (car 5)", level: "error" });
+      timers.advance(10_000);
+      expect(race.state.phase).toBe("yellow");
+    });
+
+    it("raises the yellow flag once the leader finished, and the restart goes back to the finish", () => {
+      race.start();
+      toGreen();
+      for (const [carId, time] of [[1, 100], [2, 150], [1, 700], [1, 1300]] as const) track.pass(carId, time);
+      expect(race.state.phase).toBe("finishing");
+
+      race.flagOrRestart();
+      expect(race.state.phase).toBe("yellow");
+      expect(track.state.powered).toBe(false);
+
+      race.flagOrRestart();
+      expect(race.state).toMatchObject({ phase: "countdown", lights: { total: 3 } });
+      timers.advance(4000);
+      expect(race.state.phase).toBe("finishing");
+      expect(track.state.powered).toBe(true);
+    });
+
+    it("does nothing in the setup, during the start's lights, nor once finished", () => {
+      race.flagOrRestart();
+      expect(race.state.phase).toBe("setup");
+
+      race.start();
+      timers.advance(2000);
+      race.flagOrRestart();
+      expect(race.state).toMatchObject({ phase: "countdown", lights: { lit: 2, total: 5 } });
+
+      race.stop();
+      race.flagOrRestart();
+      expect(race.state.phase).toBe("finished");
+    });
+
+    it("does not restart while the powerbase is disconnected", () => {
+      const log = new EventLog();
+      race = new RaceController(track, log, localStorage, timers);
+      race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
+      race.start();
+      toGreen();
+      race.flagOrRestart();
+      track.setConnected(false);
+      race.flagOrRestart();
+
+      expect(race.state.phase).toBe("yellow");
+      expect(log.state[0]).toMatchObject({ message: "Cannot resume: powerbase disconnected", level: "error" });
+    });
+  });
+
   it("raises the yellow flag when the power is cut from elsewhere", () => {
     race.start();
     toGreen();
