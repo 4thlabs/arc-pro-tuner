@@ -92,11 +92,13 @@ describe("a lane change double tap", () => {
     let powerbase: FakePowerbase;
     let page: ReturnType<typeof createPage>;
 
-    /** A double tap on car `carId`'s controller: its flag off, then on, as the track counts the flag coming on. */
-    const tap = (carId: number) => {
-      const taps = (on: boolean) => Array.from({ length: 6 }, (_, i) => on && i === carId - 1);
-      powerbase.doubleTaps(...taps(false));
-      powerbase.doubleTaps(...taps(true));
+    /** The double tap flags the powerbase sent last, of cars 1..6. */
+    let flags: boolean[];
+
+    /** A double tap on each of these cars' controllers, in one notification: the powerbase flips their flags. */
+    const tap = (...carIds: number[]) => {
+      flags = flags.map((flag, i) => (carIds.includes(i + 1) ? !flag : flag));
+      powerbase.doubleTaps(...flags);
     };
 
     beforeEach(async () => {
@@ -108,7 +110,8 @@ describe("a lane change double tap", () => {
       page.tuning.setYellowFlag(1, true);
       page.race.setConfig({ mode: "laps", laps: 5, cars: [true, true, false, false, false, false] });
       await page.track.connect();
-      powerbase.doubleTaps(false, false, false, false, false, false);
+      flags = [false, false, false, false, false, false];
+      powerbase.doubleTaps(...flags);
       page.race.start();
       // The 5 lights, the longest hold, then race time: a countdown after it is the restart's.
       vi.advanceTimersByTime(5000 + 2500 + 1000);
@@ -191,21 +194,38 @@ describe("a lane change double tap", () => {
       backToGreen();
       const before = restarts();
 
-      powerbase.doubleTaps(true, true, false, false, false, false);
+      tap(1, 2);
       expect(page.race.state).toMatchObject({ phase: "yellow", lights: null });
       expect(restarts()).toBe(before);
       vi.advanceTimersByTime(10_000);
       expect(page.race.state.phase).toBe("yellow");
     });
 
-    it("raises the yellow flag, and does not restart, when the bit flickers", () => {
+    it("raises the yellow flag, and does not restart, on two double taps 300 ms apart", () => {
       backToGreen();
       const before = restarts();
 
       tap(1);
+      vi.advanceTimersByTime(300);
       tap(1);
       expect(page.race.state).toMatchObject({ phase: "yellow", lights: null });
       expect(restarts()).toBe(before);
+    });
+
+    it("raises the yellow flag on a flip of the bit to 1, and restarts on its flip back to 0", () => {
+      backToGreen();
+
+      tap(1);
+      expect(flags[0]).toBe(true);
+      expect(page.race.state.phase).toBe("yellow");
+
+      vi.advanceTimersByTime(2000);
+      tap(1);
+      expect(flags[0]).toBe(false);
+      expect(page.race.state).toMatchObject({ phase: "countdown", lights: { total: 3 } });
+      expect(page.log.state[0]).toMatchObject({ message: "Restart (car 1)" });
+      vi.advanceTimersByTime(4000);
+      expect(page.race.state.phase).toBe("racing");
     });
 
     it("raises the yellow flag while another page is shown", async () => {

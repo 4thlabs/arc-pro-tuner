@@ -113,7 +113,7 @@ export type CarThrottle = {
   brake: boolean;
   /** Lane change button pressed. */
   lane: boolean;
-  /** The powerbase saw a double tap on the lane change button. */
+  /** Flipped by the powerbase at each double tap on the lane change button, and kept until the next. */
   laneDoubleTap: boolean;
   controllerVersion: number;
   /** A controller is plugged in. */

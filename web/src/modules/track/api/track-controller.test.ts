@@ -276,16 +276,17 @@ describe("TrackController", () => {
     expect(track.state.commandFailed).toBe(false);
   });
 
-  it("tells a double tap on the lane change button once, when the powerbase's flag comes on", () => {
+  it("tells a double tap on the lane change button at each change of the powerbase's flag, either way", () => {
     const taps: number[] = [];
     track.onLaneDoubleTap((carId) => taps.push(carId));
     powerbase.doubleTaps(false, false, false);
+    powerbase.doubleTaps(false, true, false);
     powerbase.doubleTaps(false, true, false);
     powerbase.doubleTaps(false, true, true);
     powerbase.doubleTaps(false, false, true);
     powerbase.doubleTaps(false, true, false);
 
-    expect(taps).toEqual([2, 3, 2]);
+    expect(taps).toEqual([2, 3, 2, 2, 3]);
   });
 
   it("does not take a flag already on after connecting for a double tap", async () => {
@@ -296,8 +297,10 @@ describe("TrackController", () => {
     await track.connect();
     powerbase.doubleTaps(true);
     powerbase.doubleTaps(true);
-
     expect(taps).toEqual([]);
+
+    powerbase.doubleTaps(false);
+    expect(taps).toEqual([1]);
   });
 
   it("tells each pass on the line, with its time", async () => {

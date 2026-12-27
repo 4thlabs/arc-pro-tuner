@@ -174,8 +174,8 @@ export class TrackController extends Store<TrackSnapshot> {
 
   /**
    * Calls `listener` with the car's id when a driver double taps the lane change button; returns the function that
-   * stops it. A tap counts when the powerbase's flag comes on: a flag that stays on over several notifications is one
-   * double tap, and a flag already on in the first notification after connecting is none.
+   * stops it. The powerbase flips the car's flag at each double tap, and keeps it until the next: each change of the
+   * flag is one double tap, either way. The first notification after connecting only gives the flag as it is.
    */
   onLaneDoubleTap(listener: (carId: number) => void): () => void {
     this.#doubleTapListeners.add(listener);
@@ -263,9 +263,11 @@ export class TrackController extends Store<TrackSnapshot> {
   #onDoubleTaps(taps: readonly boolean[]) {
     const before = this.#doubleTaps;
     this.#doubleTaps = taps;
+    // The first notification only records the flags: they may be on after earlier double taps.
     if (!before) return;
+    // The powerbase flips a car's flag at each double tap: a change, either way, is one.
     taps.forEach((tap, i) => {
-      if (!tap || before[i]) return;
+      if (tap === before[i]) return;
       for (const listener of this.#doubleTapListeners) listener(i + 1);
     });
   }
