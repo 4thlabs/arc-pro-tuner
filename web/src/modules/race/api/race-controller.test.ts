@@ -282,18 +282,39 @@ describe("RaceController", () => {
       expect(track.state.powered).toBe(true);
     });
 
-    it("brings back the yellow flag during the restart's lights", () => {
+    it("brings back the yellow flag during the restart's lights, and logs who did", () => {
+      const log = new EventLog();
+      race = new RaceController(track, log, localStorage, timers);
+      race.setConfig({ mode: "laps", laps: 2, cars: TWO_CARS });
       race.start();
       toGreen();
       timers.advance(1000);
       race.flagOrRestart();
       race.flagOrRestart();
       timers.advance(2000);
-      race.flagOrRestart();
+      race.flagOrRestart("car 5");
 
       expect(race.state).toMatchObject({ phase: "yellow", lights: null });
+      expect(log.state[0]).toMatchObject({ message: "Yellow flag (car 5)", level: "error" });
       timers.advance(10_000);
       expect(race.state.phase).toBe("yellow");
+    });
+
+    it("raises the yellow flag once the leader finished, and the restart goes back to the finish", () => {
+      race.start();
+      toGreen();
+      for (const [carId, time] of [[1, 100], [2, 150], [1, 700], [1, 1300]] as const) track.pass(carId, time);
+      expect(race.state.phase).toBe("finishing");
+
+      race.flagOrRestart();
+      expect(race.state.phase).toBe("yellow");
+      expect(track.state.powered).toBe(false);
+
+      race.flagOrRestart();
+      expect(race.state).toMatchObject({ phase: "countdown", lights: { total: 3 } });
+      timers.advance(4000);
+      expect(race.state.phase).toBe("finishing");
+      expect(track.state.powered).toBe(true);
     });
 
     it("does nothing in the setup, during the start's lights, nor once finished", () => {

@@ -169,6 +169,7 @@ export class RaceController extends Store<RaceState> {
       this.#clearTimer();
       this.#track.lockPower("Yellow flag");
       this.#patch({ phase: "yellow", lights: null });
+      this.#log.add(by ? `Yellow flag (${by})` : "Yellow flag", "error");
       return;
     }
     if (phase !== "racing" && phase !== "finishing") return;
