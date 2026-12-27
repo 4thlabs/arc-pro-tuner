@@ -83,7 +83,7 @@ export function CarCard({ carId, live, laps, connected, pace, onPaceChange, onSe
       />
       <label
         className="toggle"
-        title="During a race, a double tap on this controller's lane change button raises the yellow flag, and during a yellow flag restarts the race, while the race page is shown. Best for a marshal's controller: a driver who taps twice to change lanes would raise it too."
+        title="During a race, a double tap on this controller's lane change button raises the yellow flag, and during a yellow flag restarts the race, while the race page is shown and once the flag is 2 s old. Best for a marshal's controller: a driver who taps twice to change lanes would raise it too."
       >
         <input
           type="checkbox"

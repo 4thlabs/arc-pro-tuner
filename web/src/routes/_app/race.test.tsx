@@ -118,7 +118,17 @@ describe("a lane change double tap", () => {
 
     afterEach(() => vi.useRealTimers());
 
-    it("restarts the race during a yellow flag, after 3 lights", () => {
+    /** The restarts logged so far, from any source. */
+    const restarts = () => page.log.state.filter((entry) => /^Restart( \(|$)/.test(entry.message)).length;
+    /** Back to green after the yellow flag of the setup. */
+    const backToGreen = () => {
+      page.race.resume();
+      vi.advanceTimersByTime(4000);
+      expect(page.race.state.phase).toBe("racing");
+    };
+
+    it("restarts the race once the yellow flag is 2 s old, after 3 lights", () => {
+      vi.advanceTimersByTime(2000);
       tap(1);
       expect(page.race.state).toMatchObject({ phase: "countdown", lights: { total: 3 } });
       expect(page.log.state[0]).toMatchObject({ message: "Restart (car 1)" });
@@ -129,6 +139,7 @@ describe("a lane change double tap", () => {
     });
 
     it("brings the yellow flag back during the restart's lights", () => {
+      vi.advanceTimersByTime(2000);
       tap(1);
       vi.advanceTimersByTime(2000);
       tap(1);
@@ -139,6 +150,7 @@ describe("a lane change double tap", () => {
     });
 
     it("does neither from a controller not set for it", () => {
+      vi.advanceTimersByTime(2000);
       tap(2);
       expect(page.race.state.phase).toBe("yellow");
 
@@ -149,6 +161,7 @@ describe("a lane change double tap", () => {
     });
 
     it("does not restart while another page is shown, and tells why", async () => {
+      vi.advanceTimersByTime(2000);
       await page.router.navigate({ to: "/" });
       tap(1);
 
@@ -161,10 +174,42 @@ describe("a lane change double tap", () => {
       expect(page.race.state.phase).toBe("yellow");
     });
 
+    it("does not restart before the yellow flag is 2 s old, and tells why", () => {
+      vi.advanceTimersByTime(1900);
+      tap(1);
+
+      expect(page.race.state).toMatchObject({ phase: "yellow", lights: null });
+      expect(page.log.state[0]).toMatchObject({
+        message: "Restart refused (car 1): the yellow flag is less than 2 s old",
+        level: "error",
+      });
+      expect(restarts()).toBe(0);
+    });
+
+    it("raises the yellow flag, and does not restart, when two controllers tap in the same notification", () => {
+      page.tuning.setYellowFlag(2, true);
+      backToGreen();
+      const before = restarts();
+
+      powerbase.doubleTaps(true, true, false, false, false, false);
+      expect(page.race.state).toMatchObject({ phase: "yellow", lights: null });
+      expect(restarts()).toBe(before);
+      vi.advanceTimersByTime(10_000);
+      expect(page.race.state.phase).toBe("yellow");
+    });
+
+    it("raises the yellow flag, and does not restart, when the bit flickers", () => {
+      backToGreen();
+      const before = restarts();
+
+      tap(1);
+      tap(1);
+      expect(page.race.state).toMatchObject({ phase: "yellow", lights: null });
+      expect(restarts()).toBe(before);
+    });
+
     it("raises the yellow flag while another page is shown", async () => {
-      page.race.resume();
-      vi.advanceTimersByTime(4000);
-      expect(page.race.state.phase).toBe("racing");
+      backToGreen();
 
       await page.router.navigate({ to: "/" });
       tap(1);
