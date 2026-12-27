@@ -8,6 +8,21 @@ import { createPage } from "#page.ts";
 /** A powerbase that only sends what a test tells it to. */
 class FakePowerbase extends Powerbase {
   #listeners: { type: keyof PowerbaseEvents; listener: (detail: never) => void }[] = [];
+  #connected = false;
+
+  override get connected() {
+    return this.#connected;
+  }
+
+  override async connect() {
+    this.#connected = true;
+    return { name: "Fake", powered: false };
+  }
+
+  override sendCommand(getPacket: () => Uint8Array<ArrayBuffer>) {
+    getPacket();
+    return Promise.resolve();
+  }
 
   override on<K extends keyof PowerbaseEvents>(type: K, listener: (detail: PowerbaseEvents[K]) => void) {
     this.#listeners.push({ type, listener: listener as (detail: never) => void });
@@ -71,5 +86,64 @@ describe("a lane change double tap", () => {
     powerbase.doubleTaps(false, true);
 
     expect(yellowFlag.mock.calls).toEqual([["car 2"]]);
+  });
+
+  describe("during a race", () => {
+    let powerbase: FakePowerbase;
+    let page: ReturnType<typeof createPage>;
+
+    /** A double tap on car `carId`'s controller: its flag off, then on, as the track counts the flag coming on. */
+    const tap = (carId: number) => {
+      const taps = (on: boolean) => Array.from({ length: 6 }, (_, i) => on && i === carId - 1);
+      powerbase.doubleTaps(...taps(false));
+      powerbase.doubleTaps(...taps(true));
+    };
+
+    beforeEach(async () => {
+      vi.useFakeTimers();
+      powerbase = new FakePowerbase();
+      page = createPage({ history: createMemoryHistory(), powerbase });
+      page.tuning.setYellowFlag(1, true);
+      page.race.setConfig({ mode: "laps", laps: 5, cars: [true, true, false, false, false, false] });
+      await page.track.connect();
+      powerbase.doubleTaps(false, false, false, false, false, false);
+      page.race.start();
+      // The 5 lights, the longest hold, then race time: a countdown after it is the restart's.
+      vi.advanceTimersByTime(5000 + 2500 + 1000);
+      expect(page.race.state.phase).toBe("racing");
+      page.race.yellowFlag();
+    });
+
+    afterEach(() => vi.useRealTimers());
+
+    it("restarts the race during a yellow flag, after 3 lights", () => {
+      tap(1);
+      expect(page.race.state).toMatchObject({ phase: "countdown", lights: { total: 3 } });
+      expect(page.log.state[0]).toMatchObject({ message: "Restart (car 1)" });
+
+      vi.advanceTimersByTime(4000);
+      expect(page.race.state.phase).toBe("racing");
+      expect(page.track.state.powered).toBe(true);
+    });
+
+    it("brings the yellow flag back during the restart's lights", () => {
+      tap(1);
+      vi.advanceTimersByTime(2000);
+      tap(1);
+
+      expect(page.race.state).toMatchObject({ phase: "yellow", lights: null });
+      vi.advanceTimersByTime(10_000);
+      expect(page.race.state.phase).toBe("yellow");
+    });
+
+    it("does neither from a controller not set for it", () => {
+      tap(2);
+      expect(page.race.state.phase).toBe("yellow");
+
+      page.race.resume();
+      vi.advanceTimersByTime(2000);
+      tap(2);
+      expect(page.race.state.phase).toBe("countdown");
+    });
   });
 });

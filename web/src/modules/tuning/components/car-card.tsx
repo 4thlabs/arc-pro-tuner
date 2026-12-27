@@ -83,14 +83,14 @@ export function CarCard({ carId, live, laps, connected, pace, onPaceChange, onSe
       />
       <label
         className="toggle"
-        title="During a race, a double tap on this controller's lane change button raises the yellow flag. Best for a marshal's controller: a driver who taps twice to change lanes would raise it too."
+        title="During a race, a double tap on this controller's lane change button raises the yellow flag, and during a yellow flag restarts the race. Best for a marshal's controller: a driver who taps twice to change lanes would raise it too."
       >
         <input
           type="checkbox"
           checked={car.yellowFlag}
           onChange={(event) => tuning.setYellowFlag(carId, event.target.checked)}
         />
-        Yellow flag on a lane change double tap
+        Yellow flag and restart on a lane change double tap
       </label>
 
       <CurveCanvas
