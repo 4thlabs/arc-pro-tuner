@@ -24,6 +24,11 @@ class FlagRace extends Store<{ phase: RacePhase }> {
     this.flips += 1;
     this.setState({ phase: "racing" });
   }
+
+  flagOrRestart() {
+    if (this.state.phase === "yellow") this.resume();
+    else this.yellowFlag();
+  }
 }
 
 const space = (repeat: boolean) =>

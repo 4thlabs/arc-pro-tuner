@@ -181,15 +181,25 @@ export class RaceController extends Store<RaceState> {
     this.#log.add(by ? `Yellow flag (${by})` : "Yellow flag", "error");
   }
 
-  /** After a yellow flag: 3 lights, then green; the 5 of the start if the race never went green. */
-  resume() {
+  /** After a yellow flag: 3 lights, then green; the 5 of the start if the race never went green. `by` says who asked. */
+  resume(by?: string) {
     if (this.state.phase !== "yellow") return;
     if (!this.#track.connected) {
       this.#log.add("Cannot resume: powerbase disconnected", "error");
       return;
     }
+    this.#log.add(by ? `Restart (${by})` : "Restart", "ok");
     if (this.#raced) this.#countdown(RESTART_LIGHTS, LIGHT_MS);
     else this.#startLights();
+  }
+
+  /**
+   * What the space bar and a lane change double tap do: the restart during a yellow flag, the yellow flag otherwise.
+   * `by` says who asked.
+   */
+  flagOrRestart(by?: string) {
+    if (this.state.phase === "yellow") this.resume(by);
+    else this.yellowFlag(by);
   }
 
   /** Ends the race now: no power, the standings as they are. */

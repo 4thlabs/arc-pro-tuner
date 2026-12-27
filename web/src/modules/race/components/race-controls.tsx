@@ -27,8 +27,7 @@ export function RaceControls() {
       // A held key repeats: only its first press counts, or it would flip the flag many times a second.
       if (event.repeat) return;
       unlockAudio();
-      if (race.state.phase === "yellow") race.resume();
-      else race.yellowFlag();
+      race.flagOrRestart();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
