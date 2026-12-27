@@ -41,13 +41,21 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
   // The Command carries the power, the brake and the pace speed of the settings: sent again when they change.
   track.setCars(tuning.drives());
   tuning.subscribe(() => track.setCars(tuning.drives()));
+  const router = createPageRouter(history);
+
   // A double tap on the lane change button of a controller whose settings allow it raises the yellow flag, or restarts
   // the race during one, as the space bar does: the only button left free on the controllers. Best on a marshal's: a
-  // driver who taps twice to change lanes would raise it.
+  // driver who taps twice to change lanes would raise it. The restart only while the race page is shown: the lights and
+  // their beeps are only there, and the power must not come back unannounced. The flag cuts the power: it works on any
+  // page.
   track.onLaneDoubleTap((carId) => {
-    if (tuning.state.cars[carId - 1]?.yellowFlag) race.flagOrRestart(`car ${carId}`);
+    if (!tuning.state.cars[carId - 1]?.yellowFlag) return;
+    const racePageShown = router.state.matches.some((match) => match.routeId === "/_app/race");
+    if (race.state.phase === "yellow" && !racePageShown) {
+      log.add(`Restart refused (car ${carId}): the race page is not shown`, "error");
+      return;
+    }
+    race.flagOrRestart(`car ${carId}`);
   });
-
-  const router = createPageRouter(history);
   return { log, track, tuning, race, trace, screen, router };
 }

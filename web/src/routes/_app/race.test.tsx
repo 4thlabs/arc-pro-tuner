@@ -102,7 +102,9 @@ describe("a lane change double tap", () => {
     beforeEach(async () => {
       vi.useFakeTimers();
       powerbase = new FakePowerbase();
-      page = createPage({ history: createMemoryHistory(), powerbase });
+      // The race page is shown: a restart from a double tap needs its lights.
+      page = createPage({ history: createMemoryHistory({ initialEntries: ["/race"] }), powerbase });
+      await page.router.load();
       page.tuning.setYellowFlag(1, true);
       page.race.setConfig({ mode: "laps", laps: 5, cars: [true, true, false, false, false, false] });
       await page.track.connect();
@@ -144,6 +146,30 @@ describe("a lane change double tap", () => {
       vi.advanceTimersByTime(2000);
       tap(2);
       expect(page.race.state.phase).toBe("countdown");
+    });
+
+    it("does not restart while another page is shown, and tells why", async () => {
+      await page.router.navigate({ to: "/" });
+      tap(1);
+
+      expect(page.race.state).toMatchObject({ phase: "yellow", lights: null });
+      expect(page.log.state[0]).toMatchObject({
+        message: "Restart refused (car 1): the race page is not shown",
+        level: "error",
+      });
+      vi.advanceTimersByTime(10_000);
+      expect(page.race.state.phase).toBe("yellow");
+    });
+
+    it("raises the yellow flag while another page is shown", async () => {
+      page.race.resume();
+      vi.advanceTimersByTime(4000);
+      expect(page.race.state.phase).toBe("racing");
+
+      await page.router.navigate({ to: "/" });
+      tap(1);
+      expect(page.race.state.phase).toBe("yellow");
+      expect(page.log.state[0]).toMatchObject({ message: "Yellow flag (car 1)" });
     });
   });
 });
