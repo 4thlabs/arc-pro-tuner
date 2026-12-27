@@ -60,9 +60,10 @@ export function createPage({ history, storage = localStorage, powerbase = new Po
 
   // A double tap on the lane change button of a controller whose settings allow it raises the yellow flag, or restarts
   // the race during one, as the space bar does: the only button left free on the controllers. Best on a marshal's: a
-  // driver who taps twice to change lanes would raise it. The restart only while the race page is shown: the lights and
-  // their beeps are only there, and the power must not come back unannounced. The flag cuts the power: it works on any
-  // page.
+  // driver who taps twice to change lanes would raise it. The restart only while the race page is the open route: the
+  // lights and their beeps are only there, and the power must not come back unannounced. The tab may be in the
+  // background: the countdown's beeps still sound there, and the drivers hear the restart coming. The flag cuts the
+  // power: it works on any page.
   track.onLaneDoubleTap((carId) => {
     if (!tuning.state.cars[carId - 1]?.yellowFlag) return;
     const racePageShown = router.state.matches.some((match) => match.routeId === "/_app/race");
